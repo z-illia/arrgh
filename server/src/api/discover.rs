@@ -863,7 +863,6 @@ async fn add(
 
     spawn_add_manga_background(
         &state,
-        &body,
         title_id.clone(),
         meta_source,
         meta_source_id,
@@ -875,126 +874,71 @@ async fn add(
         .ok_or_else(|| {
             AppError::Internal(anyhow::anyhow!("title vanished immediately after insert"))
         })?;
-    Ok(Json(TitleDto::from(item)))
+    let preferences = crate::localization::Preferences::load(&state.db, &claims.user_id).await?;
+    let mut names =
+        crate::localization::load_names(&state.db, &claims.user_id, &[&title_id]).await?;
+    let mut dto = TitleDto::from(item);
+    dto.localize(names.remove(&title_id).unwrap_or_default(), &preferences);
+    Ok(Json(dto))
 }
 
-/// Cover download + authority-routed alias refresh + source matching — port
-/// of `AddManga`'s `Task.Run` background block.
+/// Enrich known identities before matching, then enrich any newly linked sources.
 fn spawn_add_manga_background(
     state: &AppState,
-    body: &AddMangaBody,
     title_id: String,
     meta_source: Option<String>,
     meta_source_id: Option<String>,
     resolved_cover: Option<String>,
 ) {
-    let db = state.db.clone();
-    let http = state.http.clone();
-    let plugin_host_url = state.config.plugin_host_url.clone();
-    let download_dir = state.config.download_dir.clone();
-    let mangaupdates_url = state.config.mangaupdates_url.clone();
-    let anilist_url = state.config.anilist_url.clone();
-    let mu_id = body.mangaupdates_id.clone();
-    let title_name = body.title.clone();
-    let content_type = body.content_type.clone();
-
+    let state = state.clone();
     tokio::spawn(async move {
-        titles::clear_sync_log(&db, &title_id).await.ok();
+        let db = &state.db;
+        let http = &state.http;
+        let plugin_host_url = &state.config.plugin_host_url;
+        titles::clear_sync_log(db, &title_id).await.ok();
 
         if let Some(cover) = &resolved_cover {
-            titles::append_sync_log(&db, &title_id, "Downloading cover…").await;
-            discover::download_cover(&db, &http, &title_id, cover, &download_dir).await;
+            titles::append_sync_log(db, &title_id, "Downloading cover…").await;
+            discover::download_cover(db, http, &title_id, cover, &state.config.download_dir).await;
         }
 
-        match meta_source.as_deref() {
-            Some("mangaupdates") => {
-                titles::append_sync_log(&db, &title_id, "Fetching metadata from MangaUpdates…")
-                    .await;
-                let id_str = meta_source_id.as_deref().or(mu_id.as_deref());
-                if let Some(mu_num) = id_str.and_then(|s| s.parse::<u64>().ok()) {
-                    if let Ok(Some(series)) =
-                        metadata::mangaupdates::series_detail(&http, &mangaupdates_url, mu_num)
-                            .await
-                    {
-                        if !series.associated_names.is_empty() {
-                            titles::clear_title_aliases(&db, &title_id).await.ok();
-                            for alias in &series.associated_names {
-                                titles::insert_title_alias(&db, &title_id, alias).await.ok();
-                            }
-                            titles::append_sync_log(
-                                &db,
-                                &title_id,
-                                &format!(
-                                    "Loaded {} alternate title(s)",
-                                    series.associated_names.len()
-                                ),
-                            )
-                            .await;
-                        }
-                    }
+        let mut seen = Default::default();
+        metadata::enrich_titles(&state, &title_id, &mut seen).await;
+        let Ok(Some(title)) = titles::fetch_title(db, &title_id, "").await else {
+            let _ = titles::update_sync_status(db, &title_id, titles::SYNC_READY).await;
+            return;
+        };
+
+        if meta_source.as_deref() == Some(discover::ROYALROAD) {
+            if let Some(id) = &meta_source_id {
+                if let Ok(meta) = metadata::royalroad::meta(http, plugin_host_url, id).await {
+                    titles::coalesce_update_title(
+                        db,
+                        &title_id,
+                        meta.description.as_deref(),
+                        meta.author.as_deref(),
+                        None,
+                        meta.tags.as_deref(),
+                    )
+                    .await
+                    .ok();
                 }
-            }
-            Some("anilist") => {
-                titles::append_sync_log(&db, &title_id, "Fetching synonyms from AniList…").await;
-                if let Some(id) = &meta_source_id {
-                    let synonyms = metadata::anilist::get_synonyms(&http, &anilist_url, id).await;
-                    if !synonyms.is_empty() {
-                        titles::clear_title_aliases(&db, &title_id).await.ok();
-                        for syn in &synonyms {
-                            titles::insert_title_alias(&db, &title_id, syn).await.ok();
-                        }
-                        titles::append_sync_log(
-                            &db,
-                            &title_id,
-                            &format!("Loaded {} synonym(s)", synonyms.len()),
-                        )
-                        .await;
-                    }
-                }
-            }
-            Some(discover::ROYALROAD) => {
-                titles::append_sync_log(&db, &title_id, "Fetching metadata from Royal Road…").await;
-                if let Some(id) = &meta_source_id {
-                    if let Ok(meta) = metadata::royalroad::meta(&http, &plugin_host_url, id).await {
-                        titles::coalesce_update_title(
-                            &db,
-                            &title_id,
-                            meta.description.as_deref(),
-                            meta.author.as_deref(),
-                            None,
-                            meta.tags.as_deref(),
-                        )
-                        .await
-                        .ok();
-                    }
-                }
-            }
-            Some(other) => {
-                titles::append_sync_log(&db, &title_id, &format!("Metadata source: {other}")).await;
-            }
-            None => {
-                titles::append_sync_log(&db, &title_id, "Metadata source: none").await;
             }
         }
 
-        let is_explicit_title = titles::fetch_title(&db, &title_id, "")
-            .await
-            .ok()
-            .flatten()
-            .map(|t| t.is_explicit)
-            .unwrap_or(false);
         discover::match_sources(
-            &db,
-            &http,
-            &plugin_host_url,
+            db,
+            http,
+            plugin_host_url,
             &title_id,
-            &title_name,
-            &content_type,
-            is_explicit_title,
+            &title.title,
+            &title.content_type,
+            title.is_explicit,
         )
         .await;
+        metadata::enrich_titles(&state, &title_id, &mut seen).await;
 
-        titles::append_sync_log(&db, &title_id, "Sync complete").await;
-        let _ = titles::update_sync_status(&db, &title_id, titles::SYNC_READY).await;
+        titles::append_sync_log(db, &title_id, "Sync complete").await;
+        let _ = titles::update_sync_status(db, &title_id, titles::SYNC_READY).await;
     });
 }

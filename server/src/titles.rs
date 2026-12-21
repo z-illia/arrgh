@@ -110,7 +110,7 @@ pub struct ListParams<'a> {
 }
 
 /// Bind order for the returned fragment: `user_id`, `allow_explicit as i64`,
-/// then `%search%` if `search.is_some()`, then one bind per `content_types`
+/// then the search pattern twice if `search.is_some()`, then one bind per `content_types`
 /// entry if `Some`, then one bind per `statuses` entry if `Some`.
 fn where_clause(p: &ListParams) -> String {
     let mut sql = String::from(
@@ -118,7 +118,10 @@ fn where_clause(p: &ListParams) -> String {
          AND (t.is_explicit = 0 OR ? = 1)",
     );
     if p.search.is_some() {
-        sql.push_str(" AND t.title LIKE ?");
+        sql.push_str(
+            " AND (t.title GLOB ? OR EXISTS (SELECT 1 FROM title_aliases a
+             WHERE a.title_id = t.id AND a.alias GLOB ?))",
+        );
     }
     if let Some(types) = &p.content_types {
         sql.push_str(&format!(
@@ -135,6 +138,39 @@ fn where_clause(p: &ListParams) -> String {
     sql
 }
 
+// SQLite LIKE only folds ASCII. Use Unicode upper/lower pairs in a
+// substring glob and escape the characters that have meaning in GLOB.
+fn title_search_pattern(search: &str) -> String {
+    let mut pattern = String::from("*");
+    for ch in search.chars() {
+        match ch {
+            '*' => pattern.push_str("[*]"),
+            '?' => pattern.push_str("[?]"),
+            '[' => pattern.push_str("[[]"),
+            _ => {
+                let mut upper = ch.to_uppercase();
+                let mut lower = ch.to_lowercase();
+                let (Some(up), Some(lo)) = (upper.next(), lower.next()) else {
+                    continue;
+                };
+                if up != lo && upper.next().is_none() && lower.next().is_none() {
+                    pattern.push('[');
+                    pattern.push(up);
+                    pattern.push(lo);
+                    if ch != up && ch != lo {
+                        pattern.push(ch);
+                    }
+                    pattern.push(']');
+                } else {
+                    pattern.push(ch);
+                }
+            }
+        }
+    }
+    pattern.push('*');
+    pattern
+}
+
 pub async fn count_titles(
     pool: &SqlitePool,
     user_id: &str,
@@ -146,7 +182,8 @@ pub async fn count_titles(
         .bind(user_id)
         .bind(allow_explicit as i64);
     if let Some(s) = p.search {
-        q = q.bind(format!("%{s}%"));
+        let pattern = title_search_pattern(s);
+        q = q.bind(pattern.clone()).bind(pattern);
     }
     if let Some(types) = &p.content_types {
         for t in types {
@@ -180,7 +217,8 @@ pub async fn list_titles(
         .bind(user_id)
         .bind(allow_explicit as i64);
     if let Some(s) = p.search {
-        q = q.bind(format!("%{s}%"));
+        let pattern = title_search_pattern(s);
+        q = q.bind(pattern.clone()).bind(pattern);
     }
     if let Some(types) = &p.content_types {
         for t in types {
@@ -263,14 +301,6 @@ pub async fn get_content_type(pool: &SqlitePool, id: &str) -> sqlx::Result<Optio
         .bind(id)
         .fetch_optional(pool)
         .await
-}
-
-pub async fn get_mangaupdates_id(pool: &SqlitePool, id: &str) -> sqlx::Result<Option<String>> {
-    sqlx::query_scalar::<_, Option<String>>("SELECT mangaupdates_id FROM titles WHERE id = ?")
-        .bind(id)
-        .fetch_optional(pool)
-        .await
-        .map(|o| o.flatten())
 }
 
 /// Only writes when the column is currently `NULL` — mirrors
@@ -580,20 +610,6 @@ pub async fn has_any_source_link(pool: &SqlitePool, title_id: &str) -> sqlx::Res
     Ok(n > 0)
 }
 
-pub async fn has_title_source_for(
-    pool: &SqlitePool,
-    title_id: &str,
-    source: &str,
-) -> sqlx::Result<bool> {
-    let n: i64 =
-        sqlx::query_scalar("SELECT COUNT(*) FROM title_sources WHERE title_id = ? AND source = ?")
-            .bind(title_id)
-            .bind(source)
-            .fetch_one(pool)
-            .await?;
-    Ok(n > 0)
-}
-
 pub async fn insert_title_source(
     pool: &SqlitePool,
     title_id: &str,
@@ -614,18 +630,10 @@ pub async fn insert_title_source(
 }
 
 pub async fn list_title_aliases(pool: &SqlitePool, title_id: &str) -> sqlx::Result<Vec<String>> {
-    sqlx::query_scalar("SELECT alias FROM title_aliases WHERE title_id = ?")
+    sqlx::query_scalar("SELECT DISTINCT alias FROM title_aliases WHERE title_id = ?")
         .bind(title_id)
         .fetch_all(pool)
         .await
-}
-
-pub async fn clear_title_aliases(pool: &SqlitePool, title_id: &str) -> sqlx::Result<()> {
-    sqlx::query("DELETE FROM title_aliases WHERE title_id = ?")
-        .bind(title_id)
-        .execute(pool)
-        .await?;
-    Ok(())
 }
 
 /// `true` if a row was actually deleted (caller maps absence to 404). Matches
@@ -650,12 +658,19 @@ pub async fn insert_title_alias(
     title_id: &str,
     alias: &str,
 ) -> sqlx::Result<()> {
-    sqlx::query("INSERT INTO title_aliases (id, title_id, alias) VALUES (?, ?, ?)")
-        .bind(uuid::Uuid::new_v4().to_string())
-        .bind(title_id)
-        .bind(alias)
-        .execute(pool)
-        .await?;
+    sqlx::query(
+        "INSERT INTO title_aliases (id, title_id, alias)
+         SELECT ?, ?, ? WHERE NOT EXISTS (
+             SELECT 1 FROM title_aliases WHERE title_id = ? AND alias = ? COLLATE NOCASE
+         )",
+    )
+    .bind(uuid::Uuid::new_v4().to_string())
+    .bind(title_id)
+    .bind(alias)
+    .bind(title_id)
+    .bind(alias)
+    .execute(pool)
+    .await?;
     Ok(())
 }
 
@@ -839,7 +854,7 @@ mod tests {
     fn where_clause_base_only() {
         let sql = where_clause(&ListParams::default());
         assert!(sql.contains("user_titles"));
-        assert!(!sql.contains("LIKE"));
+        assert!(!sql.contains("GLOB"));
         assert!(!sql.contains("IN ("));
     }
 
@@ -851,7 +866,7 @@ mod tests {
             statuses: Some(vec!["ongoing"]),
         };
         let sql = where_clause(&p);
-        assert!(sql.contains("t.title LIKE ?"));
+        assert!(sql.contains("t.title GLOB ?"));
         assert!(sql.contains("t.content_type IN (?,?)"));
         assert!(sql.contains("t.status IN (?)"));
     }

@@ -372,3 +372,88 @@ async fn migration_0005_adds_novelfullnet_on_existing_install_only() {
 
     std::fs::remove_file(&path).ok();
 }
+
+#[tokio::test]
+async fn localized_metadata_migrates_existing_aliases_and_keeps_library_identity() {
+    use sqlx::migrate::Migrator;
+    use sqlx::sqlite::SqliteConnectOptions;
+    use sqlx::SqlitePool;
+
+    let path = temp_db_path("localized-metadata");
+    let pool = SqlitePool::connect_with(
+        SqliteConnectOptions::new()
+            .filename(&path)
+            .create_if_missing(true)
+            .foreign_keys(true),
+    )
+    .await
+    .unwrap();
+    let mut before = sqlx::migrate!("./migrations");
+    before.migrations.to_mut().retain(|entry| entry.version < 6);
+    Migrator::run(&before, &pool).await.unwrap();
+
+    sqlx::raw_sql(
+        "INSERT INTO users (id, username, password_hash, created_at, role)
+         VALUES ('reader', 'reader', 'hash', '2025-01-01', 'member');
+         INSERT INTO titles (id, title, local_path, download_dir, status, created_at, updated_at,
+             sync_status, content_type, mangaupdates_id, metadata_source, metadata_source_id)
+         VALUES ('work', 'Library title', '/local/work', '/downloads/work', 'ongoing',
+             '2025-01-01', '2025-01-01', 'ready', 'manga', '42', 'anilist', '451');
+         INSERT INTO title_aliases VALUES ('alias', 'work', 'Ручна назва');
+         INSERT INTO title_sources VALUES ('work-link', 'work', 'mangadex', 'stable-md-id', '2025-01-01');
+         INSERT INTO user_titles VALUES ('reader', 'work', '2025-01-01');
+         INSERT INTO chapters (id, title_id, number, local_path, page_count, downloaded,
+             created_at, is_new, chapter_format)
+         VALUES ('chapter', 'work', 1, '/downloads/work/1.cbz', 20, 1, '2025-01-01', 0, 'cbz');
+         INSERT INTO chapter_sources VALUES ('chapter-link', 'chapter', 'mangadex', 'stable-chapter-id');
+         INSERT INTO read_progress VALUES ('progress', 'reader', 'chapter', 7, 0, '2025-01-01');",
+    )
+    .execute(&pool).await.unwrap();
+
+    async fn snapshot(pool: &SqlitePool) -> String {
+        sqlx::query_scalar(
+            "SELECT json_array(
+                 t.id, t.title, t.local_path, t.download_dir, t.mangaupdates_id,
+                 t.metadata_source, t.metadata_source_id, u.user_id, u.title_id,
+                 c.id, c.local_path, p.id, p.user_id, p.chapter_id, p.current_page, p.completed,
+                 ts.id, ts.source, ts.source_id, cs.id, cs.source, cs.source_id)
+             FROM titles t JOIN user_titles u ON u.title_id = t.id
+             JOIN title_sources ts ON ts.title_id = t.id
+             JOIN chapters c ON c.title_id = t.id JOIN chapter_sources cs ON cs.chapter_id = c.id
+             JOIN read_progress p ON p.chapter_id = c.id WHERE t.id = 'work'",
+        )
+        .fetch_one(pool)
+        .await
+        .unwrap()
+    }
+
+    let expected = snapshot(&pool).await;
+    pool.close().await;
+
+    for _ in 0..2 {
+        let pool = connect_db(&path).await.unwrap();
+        assert_eq!(snapshot(&pool).await, expected);
+        let alias: (String, String, Option<String>, Option<String>, bool, bool) = sqlx::query_as(
+            "SELECT id, alias, language, source, is_original, user_managed FROM title_aliases WHERE title_id = 'work'",
+        )
+        .fetch_one(&pool).await.unwrap();
+        assert_eq!(
+            alias,
+            (
+                "alias".into(),
+                "Ручна назва".into(),
+                None,
+                None,
+                false,
+                true
+            )
+        );
+        assert!(sqlx::query("PRAGMA foreign_key_check")
+            .fetch_all(&pool)
+            .await
+            .unwrap()
+            .is_empty());
+        pool.close().await;
+    }
+    std::fs::remove_file(path).unwrap();
+}

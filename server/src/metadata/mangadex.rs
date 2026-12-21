@@ -1,9 +1,11 @@
 //! MangaDex metadata authority (ADR 0031) — manhua designated authority.
 //! Port of `Services/MangaDexMetaService.cs`. Distinct from the MangaDex
 //! *plugin* (chapter source, via plugin-host) — this hits `api.mangadex.org`
-//! directly for search metadata only.
+//! directly for search metadata and localized titles.
 
 use serde_json::Value;
+
+use crate::localization::ImportedTitle;
 
 pub const DEFAULT_BASE: &str = "https://api.mangadex.org";
 
@@ -35,6 +37,62 @@ pub async fn search(
     }
     let json: Value = serde_json::from_str(&body)?;
     Ok(parse_response(&json))
+}
+
+pub async fn localized_titles(
+    http: &reqwest::Client,
+    base: &str,
+    id: &str,
+) -> anyhow::Result<(Vec<ImportedTitle>, Option<String>)> {
+    let url = format!(
+        "{}/manga/{}",
+        base.trim_end_matches('/'),
+        urlencoding::encode(id)
+    );
+    let json = http
+        .get(url)
+        .timeout(std::time::Duration::from_secs(15))
+        .send()
+        .await?
+        .error_for_status()?
+        .json::<Value>()
+        .await?;
+    let attributes = &json["data"]["attributes"];
+    anyhow::ensure!(
+        attributes.is_object(),
+        "MangaDex returned no title metadata"
+    );
+    let anilist_id = attributes["links"]["al"]
+        .as_str()
+        .filter(|id| id.parse::<u64>().is_ok());
+    Ok((
+        map_localized_titles(attributes),
+        anilist_id.map(str::to_owned),
+    ))
+}
+
+fn map_localized_titles(attributes: &Value) -> Vec<ImportedTitle> {
+    let original = attributes["originalLanguage"].as_str();
+    let main = std::iter::once(&attributes["title"]);
+    let alternate = attributes["altTitles"].as_array().into_iter().flatten();
+    let mut original_recorded = false;
+    main.chain(alternate)
+        .filter_map(Value::as_object)
+        .flat_map(|titles| titles.iter())
+        .filter_map(|(language, title)| {
+            let title = title.as_str()?.trim();
+            if title.is_empty() {
+                return None;
+            }
+            let is_original = !original_recorded && original == Some(language.as_str());
+            original_recorded |= is_original;
+            Some(ImportedTitle {
+                title: title.to_owned(),
+                language: Some(language.clone()),
+                is_original,
+            })
+        })
+        .collect()
 }
 
 fn parse_response(root: &Value) -> Vec<MangaDexSeries> {

@@ -17,6 +17,7 @@ use serde_json::json;
 
 use crate::auth::Claims;
 use crate::error::{AppError, AppResult};
+use crate::localization::{self, LocalizedTitle, Preferences, TitleNames};
 use crate::state::AppState;
 use crate::titles;
 
@@ -35,6 +36,11 @@ pub fn routes() -> Router<AppState> {
             axum::routing::post(refresh_metadata),
         )
         .route("/{id}/aliases", axum::routing::post(add_alias))
+        .route("/{id}/display-title", axum::routing::put(set_display_title))
+        .route(
+            "/{id}/localized-titles/{alias_id}",
+            axum::routing::patch(edit_alias_metadata),
+        )
         .route("/{id}/aliases/{alias}", axum::routing::delete(remove_alias))
 }
 
@@ -42,6 +48,10 @@ pub fn routes() -> Router<AppState> {
 pub(crate) struct TitleDto {
     id: String,
     title: String,
+    display_title: String,
+    original_title: Option<String>,
+    localized_titles: Vec<LocalizedTitle>,
+    display_title_selection: DisplayTitleSelection,
     description: Option<String>,
     cover_url: Option<String>,
     status: String,
@@ -71,7 +81,11 @@ impl From<titles::TitleListItem> for TitleDto {
     fn from(t: titles::TitleListItem) -> Self {
         Self {
             id: t.id,
+            display_title: t.title.clone(),
             title: t.title,
+            original_title: None,
+            localized_titles: Vec::new(),
+            display_title_selection: DisplayTitleSelection::Auto,
             description: t.description,
             cover_url: t.cover_url,
             status: t.status,
@@ -97,6 +111,19 @@ impl From<titles::TitleListItem> for TitleDto {
     }
 }
 
+impl TitleDto {
+    pub(crate) fn localize(&mut self, names: TitleNames, preferences: &Preferences) {
+        self.display_title = names.display(&self.title, preferences).to_owned();
+        self.original_title = names.original().map(str::to_owned);
+        self.display_title_selection = match names.selection {
+            Some(Some(alias_id)) => DisplayTitleSelection::Alias { alias_id },
+            Some(None) => DisplayTitleSelection::Canonical,
+            None => DisplayTitleSelection::Auto,
+        };
+        self.localized_titles = names.aliases;
+    }
+}
+
 #[derive(Serialize)]
 struct NewReleaseDto {
     chapter_id: String,
@@ -106,6 +133,8 @@ struct NewReleaseDto {
     downloaded: bool,
     manga_id: String,
     manga_title: String,
+    display_title: String,
+    original_title: Option<String>,
     cover_url: Option<String>,
 }
 
@@ -118,6 +147,8 @@ impl From<titles::NewReleaseItem> for NewReleaseDto {
             chapter_created_at: c.chapter_created_at.replacen(' ', "T", 1),
             downloaded: c.downloaded,
             manga_id: c.manga_id,
+            display_title: c.manga_title.clone(),
+            original_title: None,
             manga_title: c.manga_title,
             cover_url: c.cover_url,
         }
@@ -181,7 +212,17 @@ async fn list(
         (page - 1) * limit,
     )
     .await?;
-    let items: Vec<TitleDto> = items.into_iter().map(TitleDto::from).collect();
+    let preferences = Preferences::load(&state.db, &claims.user_id).await?;
+    let ids: Vec<&str> = items.iter().map(|item| item.id.as_str()).collect();
+    let mut names = localization::load_names(&state.db, &claims.user_id, &ids).await?;
+    let items: Vec<TitleDto> = items
+        .into_iter()
+        .map(|item| {
+            let mut dto = TitleDto::from(item);
+            dto.localize(names.remove(&dto.id).unwrap_or_default(), &preferences);
+            dto
+        })
+        .collect();
 
     Ok(Json(
         json!({ "items": items, "total": total, "page": page, "limit": limit }),
@@ -195,7 +236,22 @@ async fn new_releases(
     State(state): State<AppState>,
 ) -> AppResult<Json<Vec<NewReleaseDto>>> {
     let items = titles::new_releases(&state.db, &claims.user_id, claims.allow_explicit).await?;
-    Ok(Json(items.into_iter().map(NewReleaseDto::from).collect()))
+    let preferences = Preferences::load(&state.db, &claims.user_id).await?;
+    let ids: Vec<&str> = items.iter().map(|item| item.manga_id.as_str()).collect();
+    let names = localization::load_names(&state.db, &claims.user_id, &ids).await?;
+    Ok(Json(
+        items
+            .into_iter()
+            .map(|item| {
+                let mut dto = NewReleaseDto::from(item);
+                if let Some(names) = names.get(&dto.manga_id) {
+                    dto.display_title = names.display(&dto.manga_title, &preferences).to_owned();
+                    dto.original_title = names.original().map(str::to_owned);
+                }
+                dto
+            })
+            .collect(),
+    ))
 }
 
 // ── GET /{id} ────────────────────────────────────────────────────────────
@@ -209,7 +265,17 @@ async fn get_title(
         .await?
         .ok_or(AppError::NotFound)?;
     let mut dto = TitleDto::from(t);
-    dto.aliases = titles::list_title_aliases(&state.db, &id).await?;
+    let preferences = Preferences::load(&state.db, &claims.user_id).await?;
+    let mut names = localization::load_names(&state.db, &claims.user_id, &[&id]).await?;
+    let names = names.remove(&id).unwrap_or_default();
+    let mut seen = std::collections::HashSet::new();
+    dto.aliases = names
+        .aliases
+        .iter()
+        .filter(|a| seen.insert(a.alias.as_str()))
+        .map(|a| a.alias.clone())
+        .collect();
+    dto.localize(names, &preferences);
     Ok(Json(dto))
 }
 
@@ -432,48 +498,25 @@ async fn refresh_metadata(
     titles::clear_sync_warnings(&state.db, &id).await?;
     titles::clear_sync_log(&state.db, &id).await?;
 
-    // MU metadata + alias refresh — only for MU-sourced titles (S6 #128).
-    if let Some(mu_id_str) = titles::get_mangaupdates_id(&state.db, &id).await? {
-        if let Ok(mu_id) = mu_id_str.parse::<u64>() {
-            if let Ok(Some(series)) = crate::metadata::mangaupdates::series_detail(
-                &state.http,
-                &state.config.mangaupdates_url,
-                mu_id,
-            )
-            .await
-            {
-                if let Some(cover) = &series.cover_url {
-                    titles::set_cover_url_if_absent(&state.db, &id, cover).await?;
-                }
-                if !series.associated_names.is_empty() {
-                    titles::clear_title_aliases(&state.db, &id).await?;
-                    for alias in &series.associated_names {
-                        titles::insert_title_alias(&state.db, &id, alias).await?;
-                    }
-                }
-            }
-        }
-    }
-
     titles::update_sync_status(&state.db, &id, titles::SYNC_SYNCING).await?;
 
-    let db = state.db.clone();
-    let http = state.http.clone();
-    let plugin_host_url = state.config.plugin_host_url.clone();
     tokio::spawn(async move {
-        if let Some(t) = titles::fetch_title(&db, &id, "").await.ok().flatten() {
+        let mut seen = Default::default();
+        crate::metadata::enrich_titles(&state, &id, &mut seen).await;
+        if let Some(t) = titles::fetch_title(&state.db, &id, "").await.ok().flatten() {
             crate::discover::match_sources(
-                &db,
-                &http,
-                &plugin_host_url,
+                &state.db,
+                &state.http,
+                &state.config.plugin_host_url,
                 &id,
                 &t.title,
                 &t.content_type,
                 t.is_explicit,
             )
             .await;
+            crate::metadata::enrich_titles(&state, &id, &mut seen).await;
         }
-        let _ = titles::update_sync_status(&db, &id, titles::SYNC_READY).await;
+        let _ = titles::update_sync_status(&state.db, &id, titles::SYNC_READY).await;
     });
 
     Ok(StatusCode::ACCEPTED)
@@ -505,10 +548,7 @@ async fn add_alias(
         ));
     }
 
-    let existing = titles::list_title_aliases(&state.db, &id).await?;
-    if !existing.iter().any(|a| a.eq_ignore_ascii_case(alias)) {
-        titles::insert_title_alias(&state.db, &id, alias).await?;
-    }
+    titles::insert_title_alias(&state.db, &id, alias).await?;
 
     titles::update_sync_status(&state.db, &id, titles::SYNC_SYNCING).await?;
 
@@ -640,4 +680,85 @@ mod patch_body_tests {
         assert_eq!(b.cover_url, None);
         assert_eq!(b.content_type, None);
     }
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(tag = "mode", rename_all = "snake_case")]
+enum DisplayTitleSelection {
+    Auto,
+    Canonical,
+    Alias { alias_id: String },
+}
+
+async fn set_display_title(
+    claims: Claims,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(selection): Json<DisplayTitleSelection>,
+) -> AppResult<StatusCode> {
+    if !titles::is_owned(&state.db, &claims.user_id, &id).await? {
+        return Err(AppError::NotFound);
+    }
+    match selection {
+        DisplayTitleSelection::Auto => {
+            sqlx::query("DELETE FROM user_title_display WHERE user_id = ? AND title_id = ?")
+                .bind(&claims.user_id)
+                .bind(&id)
+                .execute(&state.db)
+                .await?;
+        }
+        selection => {
+            let alias_id = match &selection {
+                DisplayTitleSelection::Alias { alias_id } => Some(alias_id),
+                _ => None,
+            };
+            let result = sqlx::query(
+                "INSERT INTO user_title_display (user_id, title_id, alias_id)
+                 SELECT user_id, title_id, ? FROM user_titles
+                 WHERE user_id = ? AND title_id = ? AND
+                 (? IS NULL OR EXISTS (SELECT 1 FROM title_aliases WHERE id = ? AND title_id = user_titles.title_id))
+                 ON CONFLICT(user_id, title_id) DO UPDATE SET alias_id = excluded.alias_id",
+            )
+            .bind(alias_id).bind(&claims.user_id).bind(&id).bind(alias_id).bind(alias_id)
+            .execute(&state.db).await?;
+            if result.rows_affected() == 0 {
+                return Err(AppError::NotFound);
+            }
+        }
+    }
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize)]
+struct AliasMetadata {
+    language: Option<String>,
+}
+
+async fn edit_alias_metadata(
+    claims: Claims,
+    State(state): State<AppState>,
+    Path((id, alias_id)): Path<(String, String)>,
+    Json(body): Json<AliasMetadata>,
+) -> AppResult<StatusCode> {
+    let language = body
+        .language
+        .as_deref()
+        .map(localization::validate_language)
+        .transpose()?;
+    let result = sqlx::query(
+        "UPDATE title_aliases SET language = ?, user_managed = 1
+         WHERE id = ? AND title_id = ? AND EXISTS (
+             SELECT 1 FROM user_titles WHERE user_id = ? AND title_id = title_aliases.title_id
+         )",
+    )
+    .bind(language)
+    .bind(alias_id)
+    .bind(id)
+    .bind(claims.user_id)
+    .execute(&state.db)
+    .await?;
+    if result.rows_affected() == 0 {
+        return Err(AppError::NotFound);
+    }
+    Ok(StatusCode::NO_CONTENT)
 }

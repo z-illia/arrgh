@@ -3,6 +3,8 @@
 
 use serde_json::Value;
 
+use crate::localization::ImportedTitle;
+
 pub const DEFAULT_ENDPOINT: &str = "https://graphql.anilist.co";
 
 const QUERY: &str = r#"
@@ -47,7 +49,8 @@ const SYNONYMS_QUERY: &str = r#"
 query ($id: Int) {
   Media(id: $id, type: MANGA) {
     synonyms
-    title { romaji english }
+    countryOfOrigin
+    title { native romaji english }
   }
 }"#;
 
@@ -137,58 +140,66 @@ pub async fn trending(
     result.unwrap_or_default()
 }
 
-pub async fn get_synonyms(http: &reqwest::Client, endpoint: &str, media_id: &str) -> Vec<String> {
-    let Ok(id) = media_id.parse::<i64>() else {
-        return Vec::new();
-    };
-    let result: anyhow::Result<Vec<String>> = async {
-        let resp = http
-            .post(endpoint)
-            .json(&serde_json::json!({ "query": SYNONYMS_QUERY, "variables": { "id": id } }))
-            .send()
-            .await?;
-        if !resp.status().is_success() {
-            return Ok(Vec::new());
-        }
-        let body = resp.text().await?;
-        let json: Value = serde_json::from_str(&body)?;
-        let media = json.get("data").and_then(|d| d.get("Media"));
-        let Some(media) = media.filter(|m| !m.is_null()) else {
-            return Ok(Vec::new());
-        };
+pub async fn localized_titles(
+    http: &reqwest::Client,
+    endpoint: &str,
+    media_id: &str,
+) -> anyhow::Result<Vec<ImportedTitle>> {
+    let id = media_id.parse::<i64>()?;
+    let json = http
+        .post(endpoint)
+        .timeout(std::time::Duration::from_secs(15))
+        .json(&serde_json::json!({ "query": SYNONYMS_QUERY, "variables": { "id": id } }))
+        .send()
+        .await?
+        .error_for_status()?
+        .json::<Value>()
+        .await?;
+    let media = &json["data"]["Media"];
+    anyhow::ensure!(media.is_object(), "AniList returned no media");
+    Ok(map_localized_titles(media))
+}
 
-        let mut out = Vec::new();
-        if let Some(syns) = media.get("synonyms").and_then(Value::as_array) {
-            for s in syns {
-                if let Some(s) = s.as_str() {
-                    let s = s.trim();
-                    if !s.is_empty() {
-                        out.push(s.to_string());
-                    }
-                }
-            }
+fn map_localized_titles(media: &Value) -> Vec<ImportedTitle> {
+    let native_language = match media["countryOfOrigin"].as_str() {
+        Some("JP") => Some("ja"),
+        Some("KR") => Some("ko"),
+        Some("CN" | "TW") => Some("zh"),
+        _ => None,
+    };
+    let romanized_language = native_language.map(|language| format!("{language}-latn"));
+    let mut titles = Vec::new();
+    for (field, language, is_original) in [
+        ("native", native_language, true),
+        ("english", Some("en"), false),
+        ("romaji", romanized_language.as_deref(), false),
+    ] {
+        if let Some(title) = media["title"][field].as_str() {
+            titles.push(ImportedTitle {
+                title: title.to_owned(),
+                language: language.map(str::to_owned),
+                is_original,
+            });
         }
-        if let Some(title) = media.get("title") {
-            if let Some(en) = title
-                .get("english")
-                .and_then(Value::as_str)
-                .filter(|s| !s.trim().is_empty())
-            {
-                out.push(en.to_string());
-            }
-            if let Some(ro) = title
-                .get("romaji")
-                .and_then(Value::as_str)
-                .filter(|s| !s.trim().is_empty())
-            {
-                out.push(ro.to_string());
-            }
-        }
-        let mut seen = std::collections::HashSet::new();
-        Ok(out.into_iter().filter(|s| seen.insert(s.clone())).collect())
     }
-    .await;
-    result.unwrap_or_default()
+    for title in media["synonyms"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+    {
+        if !titles
+            .iter()
+            .any(|candidate| candidate.title.trim() == title.trim())
+        {
+            titles.push(ImportedTitle {
+                title: title.to_owned(),
+                language: None,
+                is_original: false,
+            });
+        }
+    }
+    titles
 }
 
 // ── parsing ──────────────────────────────────────────────────────────────

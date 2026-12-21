@@ -503,7 +503,18 @@ pub async fn match_sources(
         .chain(aliases.iter().map(String::as_str))
         .collect();
 
+    // These are discovery queries. An existing association already identifies
+    // the work, even if a newly added alias finds a different search result.
+    let Ok(existing_links) = titles::title_source_links(pool, title_id).await else {
+        return;
+    };
     'sources: for (source_key, _priority) in &candidate_sources {
+        if existing_links
+            .iter()
+            .any(|(source, _)| source == source_key)
+        {
+            continue;
+        }
         let mut any_nonempty_results = false;
         for candidate in &candidate_names {
             let search_url = format!(
@@ -601,11 +612,13 @@ pub async fn match_sources(
             )
             .await;
 
-            if !titles::has_title_source_for(pool, title_id, source_key)
-                .await
-                .unwrap_or(false)
+            if let Err(error) =
+                titles::insert_title_source(pool, title_id, source_key, source_id).await
             {
-                let _ = titles::insert_title_source(pool, title_id, source_key, source_id).await;
+                if !matches!(&error, sqlx::Error::Database(db) if db.is_unique_violation()) {
+                    tracing::warn!(%title_id, %source_key, %error, "Could not link matched source");
+                }
+                continue 'sources;
             }
 
             match chapters::sync_from_source(

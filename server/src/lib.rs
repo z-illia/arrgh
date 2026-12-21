@@ -12,6 +12,7 @@ pub mod content;
 pub mod discover;
 pub mod downloader;
 pub mod error;
+pub mod localization;
 pub mod logs;
 pub mod media;
 pub mod metadata;

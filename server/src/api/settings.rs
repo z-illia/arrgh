@@ -6,12 +6,19 @@ use axum::routing::get;
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 
+use crate::auth::Claims;
 use crate::error::{AppError, AppResult};
+use crate::localization::Preferences;
 use crate::settings;
 use crate::state::AppState;
 
 pub fn routes() -> Router<AppState> {
-    Router::new().route("/", get(get_settings).post(save_settings))
+    Router::new()
+        .route("/", get(get_settings).post(save_settings))
+        .route(
+            "/metadata",
+            get(get_metadata_preferences).put(save_metadata_preferences),
+        )
 }
 
 #[derive(Serialize)]
@@ -138,4 +145,19 @@ async fn save_settings(
     }
 
     Ok(Json(read_settings(&state).await?))
+}
+
+async fn get_metadata_preferences(
+    claims: Claims,
+    State(state): State<AppState>,
+) -> AppResult<Json<Preferences>> {
+    Ok(Json(Preferences::load(&state.db, &claims.user_id).await?))
+}
+
+async fn save_metadata_preferences(
+    claims: Claims,
+    State(state): State<AppState>,
+    Json(body): Json<Preferences>,
+) -> AppResult<Json<Preferences>> {
+    Ok(Json(body.save(&state.db, &claims.user_id).await?))
 }

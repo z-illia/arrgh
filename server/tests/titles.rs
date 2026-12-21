@@ -896,3 +896,296 @@ async fn delete_alias_removes_it_without_triggering_a_rematch() {
     .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
+
+#[tokio::test]
+async fn localization_import_refresh_search_and_display_are_consistent() {
+    let mock = common::start_mock_routes(&[
+        ("/manga/md", 200, r#"{"data":{"attributes":{"originalLanguage":"ja",
+            "title":{"ja":"原題"},"altTitles":[{"uk":"Українська назва"},{"ru":"Русское название"}],
+            "links":{"al":"17"}}}}"#),
+        ("/", 200, r#"{"data":{"Media":{"countryOfOrigin":"JP",
+            "title":{"native":"原題","english":"English [Title]","romaji":"Gendai"},
+            "synonyms":["Other title"]}}}"#),
+        ("/series/42", 200, r#"{"title":"MangaUpdates title","associated":[{"title":"Українська назва"},{"title":"別名"}]}"#),
+        ("/com-x/manga/comx-1/meta", 200, r#"{"localized_titles":[{"title":"Русское издание","language":"ru"}]}"#),
+        ("/mangadex/search", 200, r#"[{"id":"wrong","title":"Stable folder title"}]"#),
+        ("/mangadex/manga/wrong/chapters", 200, r#"[{"source_id":"wrong-chapter","number":1.0}]"#),
+    ]).await;
+    let state = common::build_discover_state(&mock).await;
+    // A re-match could find a different cover/edition for the same work. The
+    // existing MangaDex association takes precedence over another search hit.
+    common::seed_external_source(&state, "mangadex", "manga", 10).await;
+    let admin = common::seed_user(&state, "admin", "admin", true).await;
+    let member = common::seed_user(&state, "member", "member", true).await;
+    let token = common::token_for(&admin);
+    let member_token = common::token_for(&member);
+    let id = common::seed_title(&state, "Stable folder title", false).await;
+    let fallback_id = common::seed_title(&state, "Only canonical", false).await;
+    for user in [&admin, &member] {
+        common::seed_user_title(&state, &user.id, &id).await;
+    }
+    common::seed_user_title(&state, &admin.id, &fallback_id).await;
+    let chapter = common::seed_chapter(&state, &id, 1.0, true).await;
+    common::mark_new(&state, &chapter).await;
+    common::mark_read(&state, &member.id, &chapter).await;
+    sqlx::query(
+        "UPDATE titles SET metadata_source = 'mangadex', metadata_source_id = 'md',
+         mangaupdates_id = '42', local_path = '/stored/work', download_dir = '/stored/dl' WHERE id = ?",
+    )
+    .bind(&id).execute(&state.db).await.unwrap();
+    sqlx::query("UPDATE chapters SET local_path = '/stored/dl/1.cbz' WHERE id = ?")
+        .bind(&chapter)
+        .execute(&state.db)
+        .await
+        .unwrap();
+    for (source, source_id) in [("mangadex", "md"), ("com-x", "comx-1")] {
+        arrgh_server::titles::insert_title_source(&state.db, &id, source, source_id)
+            .await
+            .unwrap();
+    }
+    sqlx::query(
+        "INSERT INTO chapter_sources VALUES ('existing-link', ?, 'mangadex', 'chapter-upstream')",
+    )
+    .bind(&chapter)
+    .execute(&state.db)
+    .await
+    .unwrap();
+    arrgh_server::titles::insert_title_alias(&state.db, &id, "Ручна назва")
+        .await
+        .unwrap();
+
+    let app = arrgh_server::api::router(state.clone());
+    let uri = format!("/api/titles/{id}");
+    let refresh = format!("{uri}/refresh-metadata");
+    let detail = || send(&app, "GET", &uri, Some(&token), None);
+    async fn wait_ready(state: &arrgh_server::state::AppState, id: &str) {
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            loop {
+                let status: String =
+                    sqlx::query_scalar("SELECT sync_status FROM titles WHERE id = ?")
+                        .bind(id)
+                        .fetch_one(&state.db)
+                        .await
+                        .unwrap();
+                if status == "ready" {
+                    return;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .unwrap();
+    }
+
+    assert_eq!(
+        send(&app, "POST", &refresh, Some(&token), None).await.0,
+        StatusCode::ACCEPTED
+    );
+    wait_ready(&state, &id).await;
+    let (_, body) = detail().await;
+    assert_eq!(body["title"], "Stable folder title");
+    assert_eq!(body["display_title"], "Українська назва");
+    assert_eq!(body["original_title"], "原題");
+    let aliases = body["aliases"].as_array().unwrap();
+    assert!(aliases.iter().all(Value::is_string));
+    assert_eq!(
+        aliases
+            .iter()
+            .filter(|alias| **alias == "Українська назва")
+            .count(),
+        1
+    );
+    let names = body["localized_titles"].as_array().unwrap();
+    for (alias, language, source) in [
+        ("Українська назва", "uk", "mangadex"),
+        ("原題", "ja", "anilist"),
+        ("English [Title]", "en", "anilist"),
+        ("Gendai", "ja-latn", "anilist"),
+        ("Русское издание", "ru", "com-x"),
+    ] {
+        assert!(names.iter().any(|row| row["alias"] == alias
+            && row["language"] == language
+            && row["source"] == source));
+    }
+    let original_count = names.len();
+    let manual = names
+        .iter()
+        .find(|row| row["alias"] == "Ручна назва")
+        .unwrap();
+    let manual_id = manual["id"].as_str().unwrap();
+    let english_id = names
+        .iter()
+        .find(|row| row["alias"] == "English [Title]")
+        .unwrap()["id"]
+        .as_str()
+        .unwrap();
+    assert_eq!(
+        send(
+            &app,
+            "PATCH",
+            &format!("{uri}/localized-titles/{manual_id}"),
+            Some(&token),
+            Some(json!({ "language": "uk" }))
+        )
+        .await
+        .0,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        send(
+            &app,
+            "PATCH",
+            &format!("{uri}/localized-titles/{english_id}"),
+            Some(&token),
+            Some(json!({ "language": "en-gb" }))
+        )
+        .await
+        .0,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        send(&app, "POST", &refresh, Some(&token), None).await.0,
+        StatusCode::ACCEPTED
+    );
+    wait_ready(&state, &id).await;
+    let (_, refreshed) = detail().await;
+    assert_eq!(refreshed["display_title"], "Ручна назва");
+    assert_eq!(
+        refreshed["localized_titles"].as_array().unwrap().len(),
+        original_count
+    );
+    assert!(refreshed["localized_titles"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|row| row["id"] == english_id
+            && row["language"] == "en-gb"
+            && row["user_managed"] == true));
+
+    for term in ["УКРАЇНСЬКА", "русское", "gEnDaI", "[TITLE]"] {
+        let query = format!("/api/titles?search={}", urlencoding::encode(term));
+        let (status, results) = send(&app, "GET", &query, Some(&token), None).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(results["total"], 1, "term {term}");
+        assert_eq!(results["items"][0]["id"], id);
+        assert_eq!(results["items"][0]["display_title"], "Ручна назва");
+    }
+
+    let (status, _) = send(
+        &app, "PUT", "/api/settings/metadata", Some(&token),
+        Some(json!({ "preferred_metadata_language": "fr", "metadata_language_priority": ["ko", "ja"] })),
+    ).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(detail().await.1["display_title"], "原題");
+
+    let (status, preferences) = send(&app, "PUT", "/api/settings/metadata", Some(&token),
+        Some(json!({ "preferred_metadata_language": "en-GB", "metadata_language_priority": ["fr", "ja"] }))).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(preferences["preferred_metadata_language"], "en-gb");
+    assert_eq!(detail().await.1["display_title"], "English [Title]");
+    assert_eq!(
+        send(&app, "GET", &uri, Some(&member_token), None).await.1["display_title"],
+        "Ручна назва"
+    );
+    let (_, fallback) = send(
+        &app,
+        "GET",
+        &format!("/api/titles/{fallback_id}"),
+        Some(&token),
+        None,
+    )
+    .await;
+    assert_eq!(fallback["display_title"], "Only canonical");
+
+    let display = format!("{uri}/display-title");
+    assert_eq!(
+        send(
+            &app,
+            "PUT",
+            &display,
+            Some(&token),
+            Some(json!({ "mode": "alias", "alias_id": manual_id }))
+        )
+        .await
+        .0,
+        StatusCode::NO_CONTENT
+    );
+    let (_, releases) = send(&app, "GET", "/api/titles/new-releases", Some(&token), None).await;
+    assert_eq!(releases[0]["display_title"], "Ручна назва");
+    assert_eq!(releases[0]["manga_title"], "Stable folder title");
+    assert_eq!(releases[0]["original_title"], "原題");
+    assert_eq!(
+        send(
+            &app,
+            "PUT",
+            &format!("/api/titles/{fallback_id}/display-title"),
+            Some(&token),
+            Some(json!({ "mode": "alias", "alias_id": manual_id }))
+        )
+        .await
+        .0,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        send(
+            &app,
+            "PUT",
+            &display,
+            Some(&token),
+            Some(json!({ "mode": "canonical" }))
+        )
+        .await
+        .0,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(detail().await.1["display_title"], "Stable folder title");
+    assert_eq!(
+        send(
+            &app,
+            "PUT",
+            &display,
+            Some(&token),
+            Some(json!({ "mode": "auto" }))
+        )
+        .await
+        .0,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(detail().await.1["display_title"], "English [Title]");
+
+    let stable: (
+        String,
+        String,
+        String,
+        String,
+        String,
+        String,
+        String,
+        String,
+        bool,
+    ) = sqlx::query_as(
+        "SELECT t.id, t.local_path, t.download_dir, t.metadata_source_id, c.id, c.local_path,
+              cs.source_id, ts.source_id, p.completed FROM titles t
+             JOIN chapters c ON c.title_id = t.id JOIN chapter_sources cs ON cs.chapter_id = c.id
+             JOIN title_sources ts ON ts.title_id = t.id AND ts.source = 'mangadex'
+             JOIN read_progress p ON p.chapter_id = c.id WHERE t.id = ?",
+    )
+    .bind(&id)
+    .fetch_one(&state.db)
+    .await
+    .unwrap();
+    assert_eq!(
+        stable,
+        (
+            id,
+            "/stored/work".into(),
+            "/stored/dl".into(),
+            "md".into(),
+            chapter,
+            "/stored/dl/1.cbz".into(),
+            "chapter-upstream".into(),
+            "md".into(),
+            true
+        )
+    );
+}
