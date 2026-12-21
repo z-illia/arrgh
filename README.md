@@ -61,6 +61,8 @@ Starts the Rust API server, Vite web server, plugin-host, and CloakBrowser toget
   know its details are thinner than usual
 - **Your whole reading list in one place** — manga, manhwa, manhua, translated novels,
   English-original web novels, and hentai, tracked side by side instead of six different bookmark folders
+- **Localized library titles** — choose a metadata language, set a fallback order, and search
+  by alternate names. See [Localized titles](docs/localized-metadata.md).
 - **Never miss a chapter** — arrgh checks your sources on a schedule and can download new
   chapters the moment they're out, so your library is caught up before you open the app
 - **A dead source doesn't kill your backlog** — chapters are pooled across every source that

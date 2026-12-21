@@ -1,5 +1,5 @@
 import { api, type QueueItem } from './api'
-import type { Chapter, ReadProgress, SyncLogEntry, Title } from './types'
+import type { Chapter, DisplayTitleSelection, ReadProgress, SyncLogEntry, Title } from './types'
 import { router } from './router.svelte'
 import { ROUTES } from './routes'
 
@@ -28,6 +28,7 @@ export class MangaDetailStore {
   syncPending = $state(false)
   refreshMetaPending = $state(false)
   aliasPending = $state(false)
+  localizationError = $state('')
   removeFromQueuePending = $state(false)
   cancelAllPending = $state(false)
   downloadAllPending = $state(false)
@@ -258,6 +259,32 @@ export class MangaDetailStore {
       })
       .catch(() => {})
       .finally(() => (this.aliasPending = false))
+  }
+
+  editAliasLanguage(aliasId: string, language: string | null) {
+    return this.#saveLocalization((id) => api.editAliasLanguage(id, aliasId, language))
+  }
+
+  setDisplayTitle(selection: DisplayTitleSelection) {
+    return this.#saveLocalization((id) => api.setDisplayTitle(id, selection))
+  }
+
+  async #saveLocalization(save: (id: string) => Promise<void>) {
+    const id = this.#id
+    if (!id || this.aliasPending) return
+    this.aliasPending = true
+    this.localizationError = ''
+    try {
+      await save(id)
+      const title = await api.getTitle(id)
+      if (this.#id === id) this.manga = title
+    } catch (error) {
+      if (this.#id === id) {
+        this.localizationError = error instanceof Error ? error.message : 'Failed to save title settings.'
+      }
+    } finally {
+      this.aliasPending = false
+    }
   }
 
   removeAlias(alias: string) {

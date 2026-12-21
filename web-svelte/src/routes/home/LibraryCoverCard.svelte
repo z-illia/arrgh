@@ -19,7 +19,7 @@
     {#if failed || !src}
       <div class="w-full aspect-[2/3] bg-muted flex items-center justify-center text-3xl">📖</div>
     {:else}
-      <img src={src} alt={manga.title} class="w-full aspect-[2/3] object-cover bg-muted block" onerror={() => (failed = true)} />
+      <img src={src} alt={manga.display_title ?? manga.title} class="w-full aspect-[2/3] object-cover bg-muted block" onerror={() => (failed = true)} />
     {/if}
     <div class="absolute inset-x-0 bottom-0 h-1/3 bg-gradient-to-t from-black/70 to-transparent opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none"></div>
     {#if manga.sync_status === 'syncing'}
@@ -29,7 +29,10 @@
     {/if}
   </div>
   <div class="mt-2 px-0.5">
-    <p class="text-sm font-semibold line-clamp-1">{manga.title}</p>
+    <p class="text-sm font-semibold line-clamp-1">{manga.display_title ?? manga.title}</p>
+    {#if manga.original_title && manga.original_title !== (manga.display_title ?? manga.title)}
+      <p class="text-[11px] text-muted-foreground truncate">{manga.original_title}</p>
+    {/if}
     {#if manga.is_explicit}
       <span class="inline-flex items-center px-1.5 py-px rounded text-[10px] font-bold bg-red-500/15 text-red-400 mt-0.5">18+</span>
     {/if}

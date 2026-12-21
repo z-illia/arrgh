@@ -22,6 +22,7 @@
   import NoChaptersMessage from './detail/NoChaptersMessage.svelte'
   import SectionHeading from './detail/SectionHeading.svelte'
   import AliasesSection from './detail/AliasesSection.svelte'
+  import LocalizedTitlesSection from './detail/LocalizedTitlesSection.svelte'
   import CoverImg from './detail/CoverImg.svelte'
   import ChapterListSkeleton from './detail/ChapterListSkeleton.svelte'
   import ReaderModeCard from './detail/ReaderModeCard.svelte'
@@ -98,7 +99,10 @@
             {/each}
           </div>
 
-          <h1 class="text-3xl font-bold tracking-tight leading-none">{manga.title}</h1>
+          <h1 class="text-3xl font-bold tracking-tight leading-none">{manga.display_title ?? manga.title}</h1>
+          {#if manga.original_title && manga.original_title !== (manga.display_title ?? manga.title)}
+            <p class="text-sm text-muted-foreground">{manga.original_title}</p>
+          {/if}
 
           <div class="flex items-center gap-2 text-sm text-muted-foreground flex-wrap">
             {#if manga.author}
@@ -209,8 +213,18 @@
             </button>
             {#if aliasesOpen}
               <div class="mt-3">
+                {#if store.manga.localized_titles}
+                  <LocalizedTitlesSection
+                    manga={store.manga}
+                    pending={store.aliasPending}
+                    error={store.localizationError}
+                    onSelect={(selection) => store.setDisplayTitle(selection)}
+                    onEdit={(aliasId, language) => store.editAliasLanguage(aliasId, language)}
+                    onRemove={(alias) => store.removeAlias(alias)}
+                  />
+                {/if}
                 <AliasesSection
-                  aliases={store.manga.aliases ?? []}
+                  aliases={store.manga.localized_titles ? [] : (store.manga.aliases ?? [])}
                   pending={store.aliasPending}
                   onAdd={(alias) => store.addAlias(alias)}
                   onRemove={(alias) => store.removeAlias(alias)}

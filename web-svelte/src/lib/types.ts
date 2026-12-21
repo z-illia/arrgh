@@ -1,6 +1,29 @@
+export interface LocalizedTitle {
+  id: string
+  alias: string
+  language: string | null
+  source: string | null
+  is_original: boolean
+  user_managed: boolean
+}
+
+export interface MetadataPreferences {
+  preferred_metadata_language: string | null
+  metadata_language_priority: string[]
+}
+
+export type DisplayTitleSelection =
+  | { mode: 'auto' }
+  | { mode: 'canonical' }
+  | { mode: 'alias'; alias_id: string }
+
 export interface Title {
   id: string
   title: string
+  display_title?: string
+  original_title?: string | null
+  localized_titles?: LocalizedTitle[]
+  display_title_selection?: DisplayTitleSelection
   description: string | null
   cover_url: string | null
   status: string

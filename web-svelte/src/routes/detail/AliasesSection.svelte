@@ -56,7 +56,6 @@
     </button>
   </div>
   <p class="text-[10px] text-muted-foreground leading-relaxed">
-    Adding an alias re-checks every source using it as a search term — useful when a source lists this title under a
-    different name.
+    Adding an alias searches unlinked sources for this title under its alternate names.
   </p>
 </div>

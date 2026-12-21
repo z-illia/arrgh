@@ -9,6 +9,7 @@
   import PluginsSection from './settings/PluginsSection.svelte'
   import LogsSection from './settings/LogsSection.svelte'
   import ChangePasswordSection from './settings/ChangePasswordSection.svelte'
+  import MetadataPreferencesSection from './settings/MetadataPreferencesSection.svelte'
   import ClientSection from './settings/ClientSection.svelte'
   import BackupSection from './settings/BackupSection.svelte'
 
@@ -95,6 +96,7 @@
       {#if store.tab === 'account'}
         <div class="space-y-8">
           <ChangePasswordSection />
+          <MetadataPreferencesSection />
           <ClientSection />
           <section>
             <h2 class="text-xs font-semibold uppercase tracking-widest text-muted-foreground mb-3">Session</h2>

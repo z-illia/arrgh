@@ -53,7 +53,10 @@
     </div>
   </div>
   <button onclick={onMangaClick} class="text-left px-0.5">
-    <p class="text-xs font-semibold line-clamp-1 hover:text-primary transition-colors">{item.manga_title}</p>
+    <p class="text-xs font-semibold line-clamp-1 hover:text-primary transition-colors">{item.display_title ?? item.manga_title}</p>
+    {#if item.original_title && item.original_title !== (item.display_title ?? item.manga_title)}
+      <p class="text-[11px] text-muted-foreground truncate">{item.original_title}</p>
+    {/if}
     <p class="text-[10px] text-muted-foreground mt-0.5">{timeAgo(item.chapter_created_at)}</p>
   </button>
 </div>

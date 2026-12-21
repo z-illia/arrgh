@@ -1,4 +1,4 @@
-import type { AppSettings, Chapter, Title, PaginatedTitle, ReadProgress, SyncLogEntry } from './types'
+import type { AppSettings, Chapter, Title, PaginatedTitle, ReadProgress, SyncLogEntry, DisplayTitleSelection, MetadataPreferences } from './types'
 
 export interface SearchResult {
   mangaupdates_id: string
@@ -49,6 +49,8 @@ export interface NewReleaseItem {
   downloaded: boolean
   manga_id: string
   manga_title: string
+  display_title?: string
+  original_title?: string | null
   cover_url: string | null
 }
 
@@ -229,7 +231,11 @@ async function put<T>(path: string, body: unknown): Promise<T> {
     body: JSON.stringify(body),
   })
   handle401(res.status)
-  if (!res.ok) throw new Error(`${res.status} ${res.statusText}`)
+  if (!res.ok) {
+    const reason = await res.json().then((body) => body?.error, () => undefined)
+    throw new Error(`${res.status} ${reason || res.statusText}`)
+  }
+  if (res.status === 204) return undefined as T
   return res.json() as Promise<T>
 }
 
@@ -353,6 +359,10 @@ export const api = {
   getSyncLog: (id: string) => get<SyncLogEntry[]>(`/api/titles/${id}/sync-log`),
   refreshMetadata: (id: string) => post<void>(`/api/titles/${id}/refresh-metadata`),
   addAlias: (id: string, alias: string) => post<void>(`/api/titles/${id}/aliases`, { alias }),
+  editAliasLanguage: (id: string, aliasId: string, language: string | null) =>
+    patch<void>(`/api/titles/${id}/localized-titles/${aliasId}`, { language }),
+  setDisplayTitle: (id: string, selection: DisplayTitleSelection) =>
+    put<void>(`/api/titles/${id}/display-title`, selection),
   removeAlias: (id: string, alias: string) => del(`/api/titles/${id}/aliases/${encodeURIComponent(alias)}`),
 
   listChapters: (titleId: string) => get<Chapter[]>(`/api/chapters/title/${titleId}`),
@@ -417,6 +427,9 @@ export const api = {
   setTitleCoverUrl: (id: string, url: string) =>
     patch<void>(`/api/titles/${id}`, { cover_url: url }),
 
+  getMetadataPreferences: () => get<MetadataPreferences>('/api/settings/metadata'),
+  saveMetadataPreferences: (preferences: MetadataPreferences) =>
+    put<MetadataPreferences>('/api/settings/metadata', preferences),
   getSettings: () => get<AppSettings>('/api/settings'),
   saveSettings: (s: Partial<AppSettings>) => post<AppSettings>('/api/settings', s),
 

@@ -50,7 +50,7 @@
     {:else}
       <img
         src={src}
-        alt={manga.title}
+        alt={manga.display_title ?? manga.title}
         class={cn('w-full aspect-[2/3] object-cover bg-muted block', isSyncing && 'opacity-40')}
         onerror={() => (imgFailed = true)}
       />
@@ -125,7 +125,10 @@
   </div>
 
   <div class="mt-2.5 px-0.5 space-y-1">
-    <p class="text-sm font-semibold leading-snug line-clamp-2">{manga.title}</p>
+    <p class="text-sm font-semibold leading-snug line-clamp-2">{manga.display_title ?? manga.title}</p>
+    {#if manga.original_title && manga.original_title !== (manga.display_title ?? manga.title)}
+      <p class="text-[11px] text-muted-foreground truncate">{manga.original_title}</p>
+    {/if}
     <div class="flex gap-1 flex-wrap items-center">
       <ContentTypePill type={manga.content_type} size="sm" />
       {#if manga.is_explicit}
