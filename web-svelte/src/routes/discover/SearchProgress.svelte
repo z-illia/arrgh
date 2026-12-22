@@ -2,7 +2,7 @@
   import { Loader2 } from '@lucide/svelte'
   import Skeleton from '../../lib/components/ui/Skeleton.svelte'
   import { cn } from '../../lib/utils'
-  import type { SourceInfo } from '../../lib/api'
+  import type { SourceInfo, SourceIssue } from '../../lib/api'
   import type { SourceProgress } from '../../lib/discover.svelte'
 
   let {
@@ -19,10 +19,22 @@
 
   const TITLES: Record<string, string> = { empty: 'no results', error: 'error', timeout: 'timed out' }
 
+  const ISSUES: Record<SourceIssue, string> = {
+    challenge_redirect: 'The site redirected this request to an access check.',
+    access_challenge: 'The site returned an access check.',
+    sign_in_required: 'The site requires sign-in.',
+    access_denied: 'The site denied access.',
+    redirect_failed: 'The site returned an invalid or repeated redirect.',
+    timed_out: 'The source timed out.',
+    source_unavailable: 'The source could not complete the search.',
+  }
   const statusOf = (key: string) => state.get(key)?.status ?? 'searching'
-  // isFetching, not just the per-authority pills: the source-fallback leg (spec 036) keeps
-  // running after every authority pill has settled, with no pill of its own.
   const anySearching = $derived(isFetching || sources.some((s) => statusOf(s.key) === 'searching'))
+  const failedSources = $derived(sources.filter(({ key }) => ['error', 'timeout'].includes(statusOf(key))))
+  function failureMessage(key: string) {
+    const issue = state.get(key)?.issue
+    return ISSUES[issue ?? (statusOf(key) === 'timeout' ? 'timed_out' : 'source_unavailable')]
+  }
 </script>
 
 <div class="space-y-4">
@@ -63,6 +75,13 @@
         </span>
       {/each}
     </div>
+    {#if failedSources.length}
+      <ul class="mt-3 space-y-1 text-xs text-amber-400" aria-label="Search source issues">
+        {#each failedSources as source (source.key)}
+          <li><strong>{source.label}</strong> — {failureMessage(source.key)}</li>
+        {/each}
+      </ul>
+    {/if}
   </div>
 
   {#if skeleton}

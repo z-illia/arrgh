@@ -325,6 +325,51 @@ async fn search_results(
     Ok(items)
 }
 
+#[derive(Debug, Clone, Copy, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum SourceIssue {
+    ChallengeRedirect,
+    AccessChallenge,
+    SignInRequired,
+    AccessDenied,
+    RedirectFailed,
+    TimedOut,
+    SourceUnavailable,
+}
+
+impl std::fmt::Display for SourceIssue {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{self:?}")
+    }
+}
+
+impl std::error::Error for SourceIssue {}
+
+fn source_response_issue(status: reqwest::StatusCode, error: &str) -> SourceIssue {
+    if status == reqwest::StatusCode::GATEWAY_TIMEOUT {
+        return SourceIssue::TimedOut;
+    }
+    // Only forward known categories. The upstream string may contain URLs or session details.
+    if error.contains("/ANTI_BOT]") || error.contains("[ANTI_BOT]") {
+        if ["301", "302", "303", "307", "308"]
+            .iter()
+            .any(|code| error.contains(&format!("(HTTP {code})")))
+        {
+            SourceIssue::ChallengeRedirect
+        } else {
+            SourceIssue::AccessChallenge
+        }
+    } else if error.contains("/AUTH_REDIRECT]") || error.contains("/AUTH_REQUIRED]") {
+        SourceIssue::SignInRequired
+    } else if error.contains("/ACCESS_DENIED]") {
+        SourceIssue::AccessDenied
+    } else if error.contains("/REDIRECT_TARGET]") || error.contains("/REDIRECT_LOOP]") {
+        SourceIssue::RedirectFailed
+    } else {
+        SourceIssue::SourceUnavailable
+    }
+}
+
 async fn source_search(
     http: reqwest::Client,
     plugin_host_url: String,
@@ -344,13 +389,18 @@ async fn source_search(
         .map(str::trim)
         .find(|ct| content::CONTENT_TYPES.contains(ct) || *ct == "one-shot")
         .unwrap_or(content::MANGA);
-    let hits = http
-        .get(url)
-        .send()
-        .await?
-        .error_for_status()?
-        .json::<Vec<discover::SourceSearchHit>>()
-        .await?;
+    let response = http.get(url).send().await?;
+    let status = response.status();
+    if !status.is_success() {
+        #[derive(Deserialize)]
+        struct PluginError {
+            error: String,
+        }
+        let body = response.json::<PluginError>().await.ok();
+        let message = body.as_ref().map_or("", |body| body.error.as_str());
+        return Err(source_response_issue(status, message).into());
+    }
+    let hits = response.json::<Vec<discover::SourceSearchHit>>().await?;
     Ok(hits
         .into_iter()
         .filter_map(|hit| {
@@ -390,6 +440,8 @@ enum StreamEvent {
         status: LegStatus,
         count: usize,
         ms: u64,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        issue: Option<SourceIssue>,
         /// Full merged list so far — same shape as `GET /api/discover`.
         results: Vec<DiscoverResult>,
     },
@@ -435,14 +487,27 @@ async fn search_stream(
         let mut results = Vec::new();
         while let Some((i, key, outcome)) = pending.next().await {
             let ms = started.elapsed().as_millis() as u64;
+            let issue = match &outcome {
+                Ok(_) => None,
+                Err(LegError::Timeout) => Some(SourceIssue::TimedOut),
+                Err(LegError::Failed(error)) => {
+                    tracing::debug!("discover: {key} failed: {error:#}");
+                    Some(
+                        error
+                            .downcast_ref::<SourceIssue>()
+                            .copied()
+                            .unwrap_or_else(|| match error.downcast_ref::<reqwest::Error>() {
+                                Some(error) if error.is_timeout() => SourceIssue::TimedOut,
+                                _ => SourceIssue::SourceUnavailable,
+                            }),
+                    )
+                }
+            };
             let (status, count) = match &outcome {
                 Ok(v) if v.is_empty() => (LegStatus::Empty, 0),
                 Ok(v) => (LegStatus::Found, v.len()),
-                Err(LegError::Timeout) => (LegStatus::Timeout, 0),
-                Err(LegError::Failed(e)) => {
-                    tracing::debug!("discover: {key} failed: {e:#}");
-                    (LegStatus::Error, 0)
-                }
+                Err(_) if matches!(issue, Some(SourceIssue::TimedOut)) => (LegStatus::Timeout, 0),
+                Err(_) => (LegStatus::Error, 0),
             };
             if let Ok(v) = outcome {
                 any_succeeded = true;
@@ -463,6 +528,7 @@ async fn search_stream(
                 status,
                 count,
                 ms,
+                issue,
                 results: results.clone(),
             };
             if !send(event) {

@@ -1,5 +1,5 @@
 import { untrack } from 'svelte'
-import { api, type SearchResult, type SourceInfo, type SourceStatus } from './api'
+import { api, type SearchResult, type SourceInfo, type SourceIssue, type SourceStatus } from './api'
 import { router } from './router.svelte'
 import { ROUTES } from './routes'
 
@@ -7,7 +7,7 @@ const SEARCHING = 'searching'
 const DISCOVERY_FAILED = 'Discovery failed. Check your connection or server status.'
 const SEARCH_FAILED = 'Search failed. Is the server running?'
 
-export type SourceProgress = { status: typeof SEARCHING | SourceStatus; count?: number }
+export type SourceProgress = { status: typeof SEARCHING | SourceStatus; count?: number; issue?: SourceIssue }
 
 export class DiscoverStore {
   query = $state('')
@@ -30,6 +30,10 @@ export class DiscoverStore {
   added = $state<Map<string, string>>(new Map())
   addError = $state<string | null>(null)
   addingId = $state<string | null>(null)
+
+  get hasSourceIssues(): boolean {
+    return [...this.sourceState.values()].some(({ status }) => status === 'error' || status === 'timeout')
+  }
 
   get availableTypes(): Set<string> {
     if (!this.data) return new Set()
@@ -60,7 +64,7 @@ export class DiscoverStore {
       let pending: SearchResult[] | undefined
 
       const finish = (error: string | null) => {
-        this.data = pending
+        this.data = error && !pending?.length ? undefined : pending
         this.isFetching = false
         this.searchError = error
         collapse = setTimeout(() => (this.showProgress = false), 700)
@@ -77,7 +81,7 @@ export class DiscoverStore {
               this.sources = e.sources
               this.sourceState = new Map(e.sources.map((s) => [s.key, { status: SEARCHING }]))
             } else if (e.type === 'source') {
-              this.sourceState = new Map(this.sourceState).set(e.key, { status: e.status, count: e.count })
+              this.sourceState = new Map(this.sourceState).set(e.key, { status: e.status, count: e.count, ...(e.issue && { issue: e.issue }) })
               pending = e.results
               if (pending.length) this.data = pending
             } else {

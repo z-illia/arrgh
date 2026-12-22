@@ -60,7 +60,7 @@
         </div>
       {/if}
 
-      {#if store.showProgress}
+      {#if store.showProgress || store.hasSourceIssues}
         <SearchProgress
           sources={store.sources}
           state={store.sourceState}
@@ -78,7 +78,7 @@
           />
 
           {#if (store.filteredData?.length ?? 0) === 0 && !store.isFetching}
-            <p class="text-muted-foreground text-sm">No results.</p>
+            <p class="text-muted-foreground text-sm">{store.hasSourceIssues ? 'No matches from sources that responded.' : 'No results.'}</p>
           {/if}
 
           {#each store.filteredData ?? [] as r (`${r.source}:${r.mangaupdates_id}`)}

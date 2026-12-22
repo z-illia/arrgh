@@ -1821,3 +1821,35 @@ async fn search_novelupdates_description_passed_through() {
         "Human beings are the very spirit of all life."
     );
 }
+
+#[tokio::test]
+async fn stream_distinguishes_comx_challenge_redirect_from_empty_and_timeout() {
+    let (mock, _) = common::start_recording_mock(&[
+        (
+            "GET /comx/search",
+            502,
+            r#"{"error":"Error: Com-X [search/ANTI_BOT]: Anti-bot check (HTTP 302)."}"#,
+        ),
+        ("GET /slow/search", 504, r#"{"error":"upstream detail"}"#),
+        ("GET /empty/search", 200, "[]"),
+    ])
+    .await;
+    let state = common::build_discover_state(&mock).await;
+    for source in ["comx", "slow", "empty"] {
+        common::seed_external_source(&state, source, "manga", 100).await;
+    }
+    let user = common::seed_user(&state, "member", "member", true).await;
+    let token = common::token_for(&user);
+    let app = arrgh_server::api::router(state);
+    let (_, lines) = stream(&app, "/api/discover/stream?q=magic", Some(&token)).await;
+    for (key, status, issue) in [
+        ("source:comx", "error", json!("challenge_redirect")),
+        ("source:slow", "timeout", json!("timed_out")),
+        ("source:empty", "empty", Value::Null),
+    ] {
+        let event = &source_event(&lines, key).1;
+        assert_eq!(event["status"], status);
+        assert_eq!(event["issue"], issue);
+    }
+    assert_eq!(lines.last().unwrap().1["ok"], true);
+}

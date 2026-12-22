@@ -271,11 +271,15 @@ export interface SourceInfo {
   label: string
 }
 
+export type SourceIssue =
+  | 'challenge_redirect' | 'access_challenge' | 'sign_in_required'
+  | 'access_denied' | 'redirect_failed' | 'timed_out' | 'source_unavailable'
+
 export type SourceStatus = 'found' | 'empty' | 'error' | 'timeout'
 
 export type StreamEvent =
   | { type: 'sources'; sources: SourceInfo[] }
-  | { type: 'source'; key: string; status: SourceStatus; count: number; ms: number; results: SearchResult[] }
+  | { type: 'source'; key: string; status: SourceStatus; count: number; ms: number; issue?: SourceIssue; results: SearchResult[] }
   | { type: 'done'; ok: boolean }
 
 /** Splits NDJSON: every complete line parsed, the trailing partial line returned as `rest`. */
