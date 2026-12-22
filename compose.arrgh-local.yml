@@ -2,9 +2,11 @@
 services:
   cloakbrowser:
     ports: !reset []
+    image: ghcr.io/t2vi/cloakbrowser-server@sha256:9257179675ebce89653284ff920e6183461c4b72aa3f34ad91cf0e83f80a5272
+    environment:
+      CLOAKBROWSER_LICENSE_KEY: !reset null
   arrgh:
     image: arrgh-local/arrgh:discover
   plugin-host:
     environment:
       LANGUAGES: "en,ru,uk"
-      COMX_MODE: "${ARRGH_LOCAL_COMX_MODE:-http}"
