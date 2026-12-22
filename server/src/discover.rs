@@ -139,13 +139,13 @@ fn relevance(name: &str, query: &str) -> u8 {
         return 0;
     }
     if name == query {
-        return 4;
+        return 5;
     }
     if name
         .strip_prefix(query)
         .is_some_and(|rest| rest.starts_with(' '))
     {
-        return 3;
+        return 4;
     }
     let words: Vec<_> = name.split_whitespace().collect();
     let query_words: Vec<_> = query.split_whitespace().collect();
@@ -154,9 +154,17 @@ fn relevance(name: &str, query: &str) -> u8 {
             .windows(query_words.len())
             .any(|part| part == query_words)
     {
+        return 3;
+    }
+    if query_words.iter().all(|word| words.contains(word)) {
         return 2;
     }
-    u8::from(query_words.iter().all(|word| words.contains(word)))
+    u8::from(query_words.iter().all(|word| {
+        words.contains(word)
+            || (word.chars().count() >= 3
+                && word.chars().all(char::is_alphabetic)
+                && words.iter().any(|candidate| candidate.starts_with(word)))
+    }))
 }
 
 struct ResultGroup {
@@ -904,6 +912,15 @@ mod tests {
             status: "unknown".to_string(),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn abbreviated_words_match_below_complete_words_and_numbers_remain_exact() {
+        let title = "зомбиапокалипсис и список из 100 дел";
+        assert_eq!(relevance(title, "зом 100"), 1);
+        assert!(relevance("зом 100", "зом 100") > relevance(title, "зом 100"));
+        assert_eq!(relevance(title, "зом 10"), 0);
+        assert_eq!(relevance("angel magic", "магия вернувшегося"), 0);
     }
 
     #[test]
