@@ -1,5 +1,10 @@
 # *ARRgh!
-[![CI](https://github.com/t2vi/arrgh/actions/workflows/ci.yml/badge.svg)](https://github.com/t2vi/arrgh/actions/workflows/ci.yml) [![GHCR](https://github.com/t2vi/arrgh/actions/workflows/ghcr.yml/badge.svg)](https://github.com/t2vi/arrgh/actions/workflows/ghcr.yml) [![Docs-site](https://github.com/t2vi/arrgh/actions/workflows/docs-site.yml/badge.svg)](https://github.com/t2vi/arrgh/actions/workflows/docs-site.yml)
+
+This fork by **z-illia** is based on [*ARRgh by t2vi](https://github.com/t2vi/arrgh) and retains the original [GNU GPL v3 license](LICENSE).
+
+**Fork prerelease** · [v1.5.5-custom.1](docs/releases/v1.5.5-custom.1.md) adds Ukrainian WebUI, multilingual metadata and source-aware Discover. The fork image is `ghcr.io/z-illia/arrgh:1.5.5-custom.1` on `linux/amd64`. To upgrade an existing installation, use the [Portainer deployment guide](docs/deploy/portainer-custom.md).
+
+[![CI](https://github.com/t2vi/arrgh/actions/workflows/ci.yml/badge.svg)](https://github.com/t2vi/arrgh/actions/workflows/ci.yml) [![Fork GHCR](https://github.com/z-illia/arrgh/actions/workflows/ghcr.yml/badge.svg)](https://github.com/z-illia/arrgh/actions/workflows/ghcr.yml) [![Docs-site](https://github.com/t2vi/arrgh/actions/workflows/docs-site.yml/badge.svg)](https://github.com/t2vi/arrgh/actions/workflows/docs-site.yml)
 [![E2e](https://github.com/t2vi/arrgh/actions/workflows/e2e.yml/badge.svg)](https://github.com/t2vi/arrgh/actions/workflows/e2e.yml)
 <br />
 <a href="https://ko-fi.com/iamt2vi">
@@ -8,11 +13,13 @@
 
 **v1.5.5** · A self-hosted comics and web-novel manager, downloader, and reader for your home server. Supports manga, manhwa, manhua, novels (translated and English-original), and hentai from multiple sources via a plugin system. Built to run on a NAS, Raspberry Pi, or any always-on box.
 
-> I'm a solo dev who built this for myself — tired of juggling browser tabs, download scripts, and folder structures just to keep up with series. If you find it useful or want to contribute, you're very welcome. See [Contributing](#contributing).
+> Upstream author t2vi built ARRgh to bring browsing, downloads and reading into one library. See [Contributing](#contributing).
 
 ---
 
-## Quick start
+## Upstream quick start
+
+The commands below describe the upstream distribution. For this fork, see the versioned Portainer stack above.
 
 ### Docker (recommended)
 

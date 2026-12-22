@@ -2,132 +2,109 @@ name: GHCR
 
 on:
   push:
-    # gitflow releases tag bare X.Y.Z; keep v* so older v-prefixed tags still build
     tags:
-      - "v*"
-      - "[0-9]+.[0-9]+.[0-9]+"
+      - "v[0-9]*-custom.*"
 
-env:
-  REGISTRY: ghcr.io
+permissions:
+  contents: read
 
 jobs:
-  arrgh:
-    name: Build & push arrgh
+  rust:
+    name: Rust and SQLite migrations
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Test Rust
+        working-directory: server
+        run: cargo test --locked
+
+  node:
+    name: WebUI and Plugin Host
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            web-svelte/package-lock.json
+      - name: Build and test Plugin Host
+        run: |
+          git config --global url.https://github.com/.insteadOf ssh://git@github.com/
+          npm ci
+          npm run build --workspace plugin-host
+          npm test --workspace plugin-host
+          node --test scripts/fetch-plugin-bundles.test.mjs
+      - name: Test and build WebUI
+        working-directory: web-svelte
+        run: |
+          npm ci
+          npm run check
+          npm test
+          npm run build
+
+  publish:
+    name: Build, inspect and push ARRgh
+    needs: [rust, node]
     runs-on: ubuntu-latest
     permissions:
       contents: read
       packages: write
     steps:
       - uses: actions/checkout@v4
-
-      - uses: docker/setup-qemu-action@v3
+        with:
+          persist-credentials: false
       - uses: docker/setup-buildx-action@v3
-
-      - name: Log in to GHCR
-        uses: docker/login-action@v3
-        with:
-          registry: ${{ env.REGISTRY }}
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Extract metadata
-        id: meta
-        uses: docker/metadata-action@v5
-        with:
-          images: ${{ env.REGISTRY }}/${{ github.repository_owner }}/arrgh
-          tags: |
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
-            type=raw,value=latest
-
-      - name: Build and push
+      - name: Resolve release image
+        id: image
+        shell: bash
+        run: |
+          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-custom\.[0-9]+$ ]]
+          version="${GITHUB_REF_NAME#v}"
+          grep -Fx "version = \"$version\"" server/Cargo.toml
+          echo "tag=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/arrgh:$version" >> "$GITHUB_OUTPUT"
+      - name: Build without pushing
         uses: docker/build-push-action@v6
         with:
           context: .
-          platforms: linux/amd64,linux/arm64
-          push: true
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=registry,ref=ghcr.io/${{ github.repository_owner }}/arrgh:buildcache
-          cache-to: type=registry,ref=ghcr.io/${{ github.repository_owner }}/arrgh:buildcache,mode=max
-
-  plugin-host:
-    name: Build & push plugin-host
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      packages: write
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: docker/setup-qemu-action@v3
-      - uses: docker/setup-buildx-action@v3
-
-      - name: Log in to GHCR
-        uses: docker/login-action@v3
-        with:
-          registry: ${{ env.REGISTRY }}
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Extract metadata
-        id: meta
-        uses: docker/metadata-action@v5
-        with:
-          images: ${{ env.REGISTRY }}/${{ github.repository_owner }}/plugin-host
-          tags: |
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
-            type=raw,value=latest
-
-      - name: Build and push
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          file: plugin-host/Dockerfile
-          platforms: linux/amd64,linux/arm64
-          push: true
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=min
-
-  cloakbrowser-server:
-    name: Build & push cloakbrowser-server
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      packages: write
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: docker/setup-qemu-action@v3
-      - uses: docker/setup-buildx-action@v3
-
-      - name: Log in to GHCR
-        uses: docker/login-action@v3
-        with:
-          registry: ${{ env.REGISTRY }}
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Extract metadata
-        id: meta
-        uses: docker/metadata-action@v5
-        with:
-          images: ${{ env.REGISTRY }}/${{ github.repository_owner }}/cloakbrowser-server
-          tags: |
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
-            type=raw,value=latest
-
-      - name: Build and push
-        uses: docker/build-push-action@v6
-        with:
-          context: docker/cloakbrowser-server
           platforms: linux/amd64
-          push: true
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
+          load: true
+          push: false
+          tags: ${{ steps.image.outputs.tag }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.licenses=GPL-3.0-only
           cache-from: type=gha
           cache-to: type=gha,mode=min
+      - name: Check production image and startup
+        env:
+          IMAGE: ${{ steps.image.outputs.tag }}
+        run: bash scripts/check-release-image.sh "$IMAGE" "${GITHUB_REF_NAME#v}"
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Push version and verify manifest
+        env:
+          IMAGE: ${{ steps.image.outputs.tag }}
+        shell: bash
+        run: |
+          docker push "$IMAGE" | tee push.log
+          digest=$(sed -nE 's/.*: digest: (sha256:[0-9a-f]{64}).*/\1/p' push.log)
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          immutable="${IMAGE%:*}@$digest"
+          docker buildx imagetools inspect "$immutable"
+          printf '%s\n%s\n' "$IMAGE" "$immutable" | tee image-digest.txt >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: image-digest
+          path: image-digest.txt

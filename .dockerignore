@@ -11,3 +11,15 @@ allure-results
 **/*.db
 **/*.db-shm
 **/*.db-wal
+
+# Keep machine-specific configuration, bundles and private keys out of build contexts.
+**/.env
+**/.env.*
+**/.npmrc
+**/.netrc
+**/*.pem
+**/*.key
+**/id_ed25519
+**/id_rsa
+**/.serena
+plugin-host/community-bundles

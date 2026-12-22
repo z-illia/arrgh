@@ -31,6 +31,7 @@ COPY --from=rust-server-builder /build/target/release/arrgh-server /app/arrgh-se
 
 # Plugin catalog copy — fallback when the live catalog (PluginIndexUrl) is unreachable (spec 031)
 COPY plugin-index/index.json /app/plugin-index.json
+COPY LICENSE /usr/share/licenses/arrgh/LICENSE
 
 # Web assets
 COPY --from=web-builder /build/web-svelte/dist /var/www/arrgh

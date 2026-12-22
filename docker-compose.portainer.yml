@@ -1,0 +1,59 @@
+services:
+  arrgh:
+    image: ${ARRGH_IMAGE:-ghcr.io/z-illia/arrgh:1.5.5-custom.1}
+    container_name: arrgh
+    platform: linux/amd64
+    restart: unless-stopped
+    ports:
+      - "${ARRGH_PORT:-8282}:8080"
+    environment:
+      DatabasePath: /data/arrgh.db
+      DOWNLOAD_DIR: /data/downloads
+      JWT_SECRET: ${JWT_SECRET:-}
+      PLUGIN_URLS: http://plugin-host:4000
+      PLUGIN_INDEX_URL: ${PLUGIN_INDEX_URL:-file:///app/plugin-index.json}
+      GITHUB_RELEASES_URL: https://api.github.com/repos/z-illia/arrgh/releases/latest
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+    volumes:
+      - type: bind
+        source: ${ARRGH_DATA_PATH:-/mnt/appdata/arrgh}
+        target: /data
+        bind:
+          create_host_path: false
+    depends_on:
+      plugin-host:
+        condition: service_healthy
+
+  plugin-host:
+    image: ghcr.io/t2vi/plugin-host@sha256:d1517fddd692e483cc0c6336ebd6a006c2e2db481eab7597cb870cca554eb559
+    container_name: arrgh-plugin-host
+    platform: linux/amd64
+    restart: unless-stopped
+    environment:
+      PORT: "4000"
+      LANGUAGES: "en,ru,uk"
+      CLOAKBROWSER_WS_URL: http://cloakbrowser:3000
+      COMMUNITY_BUNDLES_DIR: /community-bundles
+    volumes:
+      - plugin_community_bundles:/community-bundles
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:4000/plugins"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 10s
+    depends_on:
+      - cloakbrowser
+
+  cloakbrowser:
+    image: ghcr.io/t2vi/cloakbrowser-server@sha256:9257179675ebce89653284ff920e6183461c4b72aa3f34ad91cf0e83f80a5272
+    container_name: arrgh-cloakbrowser
+    platform: linux/amd64
+    restart: unless-stopped
+    environment:
+      CDP_PORT: "3000"
+
+volumes:
+  plugin_community_bundles:
+    external: true
+    name: ${ARRGH_PLUGIN_VOLUME:-argh-manga_plugin_community_bundles}
