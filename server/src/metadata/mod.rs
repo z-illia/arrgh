@@ -48,7 +48,10 @@ async fn enrich_known_sources(
     .await?;
     if let Some((source, external_id, mu_id)) = identities {
         if let (Some(source), Some(id)) = (source, external_id) {
-            if matches!(source.as_str(), "mangadex" | "anilist" | "mangaupdates") {
+            if matches!(
+                source.as_str(),
+                "mangadex" | "anilist" | "mangaupdates" | "com-x" | "comx"
+            ) {
                 targets.push_back((source, id));
             }
         }
@@ -82,7 +85,7 @@ async fn enrich_known_sources(
                 anilist::localized_titles(&state.http, &state.config.anilist_url, &id).await
             }
             "mangaupdates" => import_mangaupdates(state, title_id, &id).await,
-            "com-x" | "comx" => linked_comx_titles(state, &source, &id).await,
+            "com-x" | "comx" => import_comx(state, title_id, &source, &id).await,
             _ => continue,
         };
         match result {
@@ -125,8 +128,9 @@ async fn import_mangaupdates(
         .collect())
 }
 
-async fn linked_comx_titles(
+async fn import_comx(
     state: &AppState,
+    title_id: &str,
     source: &str,
     id: &str,
 ) -> anyhow::Result<Vec<ImportedTitle>> {
@@ -135,6 +139,7 @@ async fn linked_comx_titles(
         #[serde(default)]
         localized_titles: Vec<ImportedTitle>,
         title: Option<String>,
+        cover_url: Option<String>,
         #[serde(default)]
         aliases: Vec<String>,
     }
@@ -154,6 +159,13 @@ async fn linked_comx_titles(
         return Ok(Vec::new());
     }
     let metadata = response.error_for_status()?.json::<Metadata>().await?;
+    if let Some(cover) = metadata.cover_url.as_deref().map(str::trim) {
+        if reqwest::Url::parse(cover)
+            .is_ok_and(|url| matches!(url.scheme(), "http" | "https") && url.has_host())
+        {
+            titles::set_cover_url_if_absent(&state.db, title_id, cover).await?;
+        }
+    }
     if !metadata.localized_titles.is_empty() {
         return Ok(metadata.localized_titles);
     }

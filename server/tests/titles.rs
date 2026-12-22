@@ -907,7 +907,7 @@ async fn localization_import_refresh_search_and_display_are_consistent() {
             "title":{"native":"原題","english":"English [Title]","romaji":"Gendai"},
             "synonyms":["Other title"]}}}"#),
         ("/series/42", 200, r#"{"title":"MangaUpdates title","associated":[{"title":"Українська назва"},{"title":"別名"}]}"#),
-        ("/com-x/manga/comx-1/meta", 200, r#"{"title":"Русское издание","aliases":["Com-X alternate"]}"#),
+        ("/com-x/manga/comx-1/meta", 200, r#"{"title":"Русское издание","aliases":["Com-X alternate"],"cover_url":"https://example.test/comx-cover.png"}"#),
         ("/mangadex/search", 200, r#"[{"id":"wrong","title":"Stable folder title"}]"#),
         ("/mangadex/manga/wrong/chapters", 200, r#"[{"source_id":"wrong-chapter","number":1.0}]"#),
     ]).await;
@@ -984,6 +984,7 @@ async fn localization_import_refresh_search_and_display_are_consistent() {
     wait_ready(&state, &id).await;
     let (_, body) = detail().await;
     assert_eq!(body["title"], "Stable folder title");
+    assert_eq!(body["cover_url"], "https://example.test/comx-cover.png");
     assert_eq!(body["display_title"], "Українська назва");
     assert_eq!(body["original_title"], "原題");
     let aliases = body["aliases"].as_array().unwrap();
@@ -1044,11 +1045,24 @@ async fn localization_import_refresh_search_and_display_are_consistent() {
         StatusCode::NO_CONTENT
     );
     assert_eq!(
+        send(
+            &app,
+            "PATCH",
+            &uri,
+            Some(&token),
+            Some(json!({"cover_url":"https://example.test/manual.png"}))
+        )
+        .await
+        .0,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
         send(&app, "POST", &refresh, Some(&token), None).await.0,
         StatusCode::ACCEPTED
     );
     wait_ready(&state, &id).await;
     let (_, refreshed) = detail().await;
+    assert_eq!(refreshed["cover_url"], "https://example.test/manual.png");
     assert_eq!(refreshed["display_title"], "Ручна назва");
     assert_eq!(
         refreshed["localized_titles"].as_array().unwrap().len(),
