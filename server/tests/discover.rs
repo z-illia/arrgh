@@ -1853,3 +1853,51 @@ async fn stream_distinguishes_comx_challenge_redirect_from_empty_and_timeout() {
     }
     assert_eq!(lines.last().unwrap().1["ok"], true);
 }
+
+#[tokio::test]
+async fn trending_manga_uses_popularity_and_localizes_cards() {
+    let (mock, recorded) = common::start_recording_mock(&[(
+        "POST /",
+        200,
+        r#"{"data":{"Page":{"media":[{
+          "id":123,"format":"MANGA","countryOfOrigin":"JP",
+          "title":{"english":"English heading","native":"日本語"},
+          "averageScore":87,"stats":{"scoreDistribution":[{"amount":120},{"amount":30}]}
+        }]}}}"#,
+    )])
+    .await;
+    let state = common::build_discover_state(&mock).await;
+    let admin = common::seed_user(&state, "admin", "admin", true).await;
+    let token = common::token_for(&admin);
+    let app = arrgh_server::api::router(state);
+    let (status, _) = send(
+        &app,
+        "PUT",
+        "/api/settings/metadata",
+        Some(&token),
+        Some(json!({"metadata_language_priority":["ja","en"]})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let lane = || {
+        send(
+            &app,
+            "GET",
+            "/api/discover/trending/manga",
+            Some(&token),
+            None,
+        )
+    };
+    let (_, result) = lane().await;
+    assert_eq!(result[0]["display_title"], "日本語");
+    assert_eq!(result[0]["rating"]["source"], "anilist");
+    assert_eq!(result[0]["rating"]["normalized"], 8.7);
+    assert_eq!(result[0]["rating"]["votes"], 150);
+    assert_eq!(lane().await.1, result);
+    let requests = recorded.lock().unwrap();
+    assert_eq!(requests.len(), 1);
+    assert!(requests[0].2["query"]
+        .as_str()
+        .unwrap()
+        .contains("TRENDING_DESC"));
+}

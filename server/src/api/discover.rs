@@ -206,6 +206,7 @@ async fn search_legs(
     state: &AppState,
     query: &SearchQuery,
     allow_explicit: bool,
+    expected_type: Option<&str>,
 ) -> AppResult<Vec<Leg>> {
     let scope = query.source.as_deref().unwrap_or("all");
     let mut legs = if matches!(scope, "all" | "metadata") {
@@ -218,6 +219,14 @@ async fn search_legs(
     }
     let mut seen = std::collections::HashSet::new();
     for source in installed_sources(state, allow_explicit).await? {
+        if expected_type.is_some_and(|kind| {
+            !source
+                .content_types
+                .split(',')
+                .any(|value| value.trim() == kind)
+        }) {
+            continue;
+        }
         let key = format!("source:{}", source.source_key);
         if (scope != "all" && scope != key && scope != source.source_key)
             || !seen.insert(key.clone())
@@ -242,6 +251,7 @@ async fn search_legs(
                 source,
                 query.q.clone(),
                 allow_explicit,
+                expected_type.map(str::to_owned),
             ),
         )
         .boxed();
@@ -261,7 +271,7 @@ async fn search(
     Query(query): Query<SearchQuery>,
 ) -> AppResult<Json<Vec<DiscoverResult>>> {
     let outcomes = join_all(
-        search_legs(&state, &query, claims.allow_explicit)
+        search_legs(&state, &query, claims.allow_explicit, None)
             .await?
             .into_iter()
             .map(|leg| async move { (leg.key, leg.fut.await) }),
@@ -294,6 +304,7 @@ async fn search_results(
     mut raw: Vec<DiscoverResult>,
     query: &str,
 ) -> AppResult<Vec<DiscoverResult>> {
+    let mut fallbacks = std::collections::HashMap::new();
     for item in &mut raw {
         let label = item.source_label.get_or_insert_with(|| {
             match item.source.as_str() {
@@ -308,10 +319,13 @@ async fn search_results(
             .to_owned()
         });
         item.matched_sources.push(label.clone());
-        for name in &mut item.localized_titles {
-            name.source = Some(item.source.clone());
-            name.language = name.language.as_deref().and_then(localization::language);
+        if item.via_source && !fallbacks.contains_key(&item.source) {
+            let fallback = crate::sources::configured_languages(&state.db, &item.source, true)
+                .await?
+                .and_then(crate::sources::single_language);
+            fallbacks.insert(item.source.clone(), fallback);
         }
+        tag_metadata(item, fallbacks.get(&item.source).and_then(Option::as_deref));
     }
     let mut items = discover::merge_fan_out(raw, query);
     let normalized_query = discover::normalize_title(query);
@@ -376,6 +390,7 @@ async fn source_search(
     source: InstalledSource,
     q: String,
     allow_explicit: bool,
+    expected_type: Option<String>,
 ) -> anyhow::Result<Vec<DiscoverResult>> {
     let url = format!(
         "{}/{}/search?q={}",
@@ -383,11 +398,15 @@ async fn source_search(
         urlencoding::encode(&source.source_key),
         urlencoding::encode(&q)
     );
-    let content_type = source
-        .content_types
-        .split(',')
-        .map(str::trim)
-        .find(|ct| content::CONTENT_TYPES.contains(ct) || *ct == "one-shot")
+    let content_type = expected_type
+        .as_deref()
+        .or_else(|| {
+            source
+                .content_types
+                .split(',')
+                .map(str::trim)
+                .find(|ct| content::CONTENT_TYPES.contains(ct) || *ct == "one-shot")
+        })
         .unwrap_or(content::MANGA);
     let response = http.get(url).send().await?;
     let status = response.status();
@@ -455,7 +474,7 @@ async fn search_stream(
     State(state): State<AppState>,
     Query(query): Query<SearchQuery>,
 ) -> AppResult<Response> {
-    let legs = search_legs(&state, &query, claims.allow_explicit).await?;
+    let legs = search_legs(&state, &query, claims.allow_explicit, None).await?;
     let preferences = Preferences::load(&state.db, &claims.user_id).await?;
     let sources = legs
         .iter()
@@ -664,6 +683,7 @@ fn mu_to_result(s: metadata::mangaupdates::MuSeries) -> DiscoverResult {
             })
             .collect(),
         description: s.description,
+        rating: s.rating,
         cover_url: s.cover_url,
         status: s.status,
         author: s.author,
@@ -682,6 +702,7 @@ fn anilist_to_result(s: metadata::anilist::AniListSeries) -> DiscoverResult {
         title: s.title,
         localized_titles: s.localized_titles,
         description: s.description,
+        rating: s.rating,
         cover_url: s.cover_url,
         status: s.status,
         author: s.author,
@@ -699,6 +720,7 @@ fn mangadex_to_result(s: metadata::mangadex::MangaDexSeries) -> DiscoverResult {
         title: s.title,
         localized_titles: s.localized_titles,
         description: s.description,
+        localized_descriptions: s.descriptions,
         cover_url: s.cover_url,
         status: s.status,
         author: s.author,
@@ -749,6 +771,230 @@ fn royalroad_to_result(s: metadata::royalroad::RoyalRoadSeries) -> DiscoverResul
     }
 }
 
+/// Reuses the Discover adapters and limits background traffic independently of user searches.
+async fn matching_metadata(
+    state: &AppState,
+    target: &DiscoverResult,
+    known: &std::collections::HashSet<String>,
+    title_id: Option<&str>,
+    include_plugins: bool,
+) -> Vec<DiscoverResult> {
+    let mut considered = known.clone();
+    let mut names = std::collections::HashSet::new();
+    let mut matches = Vec::new();
+    let disabled: Vec<String> = sqlx::query_scalar(
+        "SELECT source_key FROM external_sources WHERE enabled = 0 AND source_key IS NOT NULL",
+    )
+    .fetch_all(&state.db)
+    .await
+    .unwrap_or_default();
+    for query in target.names().filter(|name| !name.trim().is_empty()) {
+        if !names.insert(discover::normalize_title(query)) {
+            continue;
+        }
+        let mut legs = if include_plugins {
+            let request = SearchQuery {
+                q: query.into(),
+                source: None,
+            };
+            search_legs(
+                state,
+                &request,
+                target.is_explicit,
+                Some(&target.content_type),
+            )
+            .await
+            .unwrap_or_default()
+        } else {
+            metadata_legs(state, query, target.is_explicit)
+        };
+        for leg in legs.drain(..) {
+            let source = leg.key.strip_prefix("source:").unwrap_or(&leg.key);
+            let novel = target.content_type == content::NOVEL;
+            let in_scope = if leg.key.starts_with("source:") {
+                true
+            } else if novel {
+                matches!(source, "novelupdates" | "royalroad" | "wuxiaworld")
+            } else {
+                matches!(source, "mangadex" | "mangaupdates" | "anilist" | "nhentai")
+            };
+            if !in_scope || considered.contains(source) || disabled.iter().any(|key| key == source)
+            {
+                continue;
+            }
+            if let Some(id) = title_id {
+                if discover::cached_miss(&state.db, id, source, query).await {
+                    continue;
+                }
+            }
+            let Ok(_permit) = state.metadata_requests.acquire().await else {
+                return matches;
+            };
+            let Some(results) =
+                cached_metadata_search(&state.db, &leg.key, query, target, leg.fut).await
+            else {
+                considered.insert(source.into());
+                continue;
+            };
+            let mut candidates = results
+                .into_iter()
+                .filter(|candidate| target.same_work(candidate));
+            if let Some(mut matched) = candidates.next().filter(|_| candidates.next().is_none()) {
+                matched.catalog_metadata.clear();
+                let fallback = crate::sources::metadata_language(
+                    &state.db,
+                    &state.http,
+                    &state.config.plugin_host_url,
+                    source,
+                )
+                .await;
+                tag_metadata(&mut matched, fallback.as_deref());
+                matches.push(matched);
+                considered.insert(source.into());
+            } else if let Some(id) = title_id {
+                discover::cache_miss(&state.db, id, source, query).await;
+            }
+        }
+    }
+    matches
+}
+
+async fn cached_metadata_search(
+    pool: &SqlitePool,
+    source: &str,
+    query: &str,
+    target: &DiscoverResult,
+    request: BoxFuture<'static, LegResult>,
+) -> Option<Vec<DiscoverResult>> {
+    let key = format!("{}:{}:{query}", target.is_explicit, target.content_type);
+    let cached: Option<String> = sqlx::query_scalar(
+        "SELECT results FROM metadata_search_cache WHERE source = ? AND query = ? AND expires_at > unixepoch()"
+    ).bind(source).bind(&key).fetch_optional(pool).await.ok().flatten();
+    if let Some(results) = cached {
+        return serde_json::from_str(&results).ok();
+    }
+    let response = tokio::time::timeout(Duration::from_secs(12), request).await;
+    tokio::time::sleep(Duration::from_millis(1200)).await;
+    if let Ok(Ok(mut results)) = response {
+        results.truncate(50);
+        let _ = sqlx::query(
+            "INSERT INTO metadata_search_cache VALUES (?, ?, ?, unixepoch() + 86400)
+             ON CONFLICT(source, query) DO UPDATE SET results = excluded.results, expires_at = excluded.expires_at"
+        ).bind(source).bind(key).bind(serde_json::to_string(&results).ok()?).execute(pool).await;
+        Some(results)
+    } else {
+        None
+    }
+}
+
+fn tag_metadata(result: &mut DiscoverResult, fallback: Option<&str>) {
+    if !result
+        .localized_titles
+        .iter()
+        .any(|name| name.title == result.title)
+    {
+        result.localized_titles.push(ImportedTitle {
+            title: result.title.clone(),
+            source: None,
+            language: None,
+            is_original: false,
+        });
+    }
+    for name in &mut result.localized_titles {
+        name.source = Some(result.source.clone());
+        name.language = name
+            .language
+            .as_deref()
+            .and_then(localization::language)
+            .or_else(|| fallback.map(str::to_owned));
+    }
+    for description in &mut result.localized_descriptions {
+        description.language = description
+            .language
+            .as_deref()
+            .and_then(localization::language)
+            .or_else(|| fallback.map(str::to_owned));
+    }
+    if result.localized_descriptions.is_empty() {
+        if let Some(text) = &result.description {
+            result
+                .localized_descriptions
+                .push(metadata::values::Description {
+                    text: text.clone(),
+                    language: fallback.map(str::to_owned),
+                });
+        }
+    }
+}
+
+pub(crate) async fn enrich_library_matches(state: &AppState, id: &str) -> anyhow::Result<()> {
+    let _guard = state.match_metadata.lock().await;
+    let Some(title) = titles::fetch_title(&state.db, id, "").await? else {
+        return Ok(());
+    };
+    if title.author.is_none() && title.year.is_none() {
+        return Ok(());
+    }
+    let known: Vec<String> = sqlx::query_scalar(
+        "SELECT source FROM title_source_metadata WHERE title_id = ?
+         UNION SELECT source FROM title_sources WHERE title_id = ?
+         UNION SELECT metadata_source FROM titles WHERE id = ? AND metadata_source IS NOT NULL",
+    )
+    .bind(id)
+    .bind(id)
+    .bind(id)
+    .fetch_all(&state.db)
+    .await?;
+    let names = localization::load_names(&state.db, "", &[id]).await?;
+    let target = DiscoverResult {
+        title: title.title,
+        content_type: title.content_type,
+        is_explicit: title.is_explicit,
+        author: title.author,
+        year: title.year.and_then(|value| value.try_into().ok()),
+        localized_titles: names
+            .into_values()
+            .flat_map(|names| names.aliases)
+            .map(|name| ImportedTitle {
+                title: name.alias,
+                source: name.source,
+                language: name.language,
+                is_original: name.is_original,
+            })
+            .collect(),
+        ..Default::default()
+    };
+    for result in matching_metadata(
+        state,
+        &target,
+        &known.into_iter().collect(),
+        Some(id),
+        false,
+    )
+    .await
+    {
+        let identity =
+            titles::find_id_by_metadata_source(&state.db, &result.source, &result.mangaupdates_id)
+                .await?;
+        if identity.as_deref().is_some_and(|owner| owner != id) {
+            continue;
+        }
+        metadata::values::save_search(
+            &state.db,
+            id,
+            &result.source,
+            &result.mangaupdates_id,
+            metadata::values::Payload {
+                titles: result.localized_titles,
+                descriptions: result.localized_descriptions,
+                rating: result.rating,
+            },
+        )
+        .await?;
+    }
+    Ok(())
+}
+
 // ── GET /trending/{lane} ─────────────────────────────────────────────────
 
 async fn enrich_and_check_library(
@@ -768,28 +1014,17 @@ async fn trending_manga(
     claims: Claims,
     State(state): State<AppState>,
 ) -> AppResult<Json<Vec<DiscoverResult>>> {
-    const LANE: &str = content::MANGA;
-    let cached = match state.trending.get_fresh(LANE) {
-        Some(c) => c,
-        None => match metadata::mangaupdates::latest_releases(
-            &state.http,
-            &state.config.mangaupdates_url,
-        )
-        .await
-        {
-            Ok(fresh) => {
-                let mapped: Vec<_> = fresh.into_iter().map(mu_to_result).collect();
-                if !mapped.is_empty() {
-                    state.trending.set(LANE, mapped.clone());
-                    mapped
-                } else {
-                    state.trending.get_stale(LANE).unwrap_or_default()
-                }
-            }
-            Err(_) => state.trending.get_stale(LANE).unwrap_or_default(),
-        },
-    };
-    let results = enrich_and_check_library(
+    let cached = anilist_trending_lane(&state, content::MANGA, "JP", false).await;
+    present_trending(&state, &claims, cached).await
+}
+
+async fn present_trending(
+    state: &AppState,
+    claims: &Claims,
+    cached: Vec<DiscoverResult>,
+) -> AppResult<Json<Vec<DiscoverResult>>> {
+    let preferences = localization::Preferences::load(&state.db, &claims.user_id).await?;
+    let mut results = enrich_and_check_library(
         &state.db,
         &claims.user_id,
         cached
@@ -798,6 +1033,50 @@ async fn trending_manga(
             .collect(),
     )
     .await?;
+    let ids: Vec<_> = results
+        .iter()
+        .filter_map(|result| result.library_id.as_deref())
+        .collect();
+    let names = localization::load_names(&state.db, &claims.user_id, &ids).await?;
+    let disabled: Vec<String> = sqlx::query_scalar(
+        "SELECT source_key FROM external_sources WHERE enabled = 0 AND source_key IS NOT NULL",
+    )
+    .fetch_all(&state.db)
+    .await?;
+    for result in &mut results {
+        let mut ratings = result.rating.take().into_iter().collect::<Vec<_>>();
+        for provider in std::mem::take(&mut result.catalog_metadata) {
+            if disabled.contains(&provider.source) {
+                continue;
+            }
+            result.localized_titles.extend(provider.localized_titles);
+            result
+                .localized_descriptions
+                .extend(provider.localized_descriptions);
+            ratings.extend(provider.rating);
+        }
+        result.localize(&preferences, "");
+        if let Some(profile) = result.library_id.as_ref().and_then(|id| names.get(id)) {
+            if !profile.aliases.is_empty() || profile.selection.is_some() {
+                result.display_title = Some(
+                    profile
+                        .display(
+                            result.display_title.as_deref().unwrap_or(&result.title),
+                            &preferences,
+                        )
+                        .into(),
+                );
+            }
+            if let Some(description) = profile.description(&preferences) {
+                result.description = Some(description.into());
+            }
+            ratings.splice(..0, profile.ratings(&preferences));
+        }
+        let mut seen = std::collections::HashSet::new();
+        ratings.retain(|rating| seen.insert(rating.source.clone()));
+        preferences.sort_ratings(&mut ratings);
+        result.rating = ratings.into_iter().next();
+    }
     Ok(Json(results))
 }
 
@@ -807,26 +1086,70 @@ async fn anilist_trending_lane(
     country: &str,
     is_adult: bool,
 ) -> Vec<DiscoverResult> {
+    if let Some(cached) = state.trending.get_fresh(lane) {
+        return cached;
+    }
+    if let Some(stale) = state.trending.get_stale(lane) {
+        let state = state.clone();
+        let lane = lane.to_owned();
+        let country = country.to_owned();
+        if let Ok(guard) = state.trending.refresh.clone().try_lock_owned() {
+            tokio::spawn(async move {
+                let _guard = guard;
+                if state.trending.get_fresh(&lane).is_none() {
+                    refresh_trending_lane(&state, &lane, &country, is_adult).await;
+                }
+            });
+        }
+        return stale;
+    }
+    let _guard = state.trending.refresh.lock().await;
     match state.trending.get_fresh(lane) {
-        Some(c) => c,
-        None => {
-            let fresh = metadata::anilist::trending(
-                &state.http,
-                &state.config.anilist_url,
-                country,
-                is_adult,
-                15,
-            )
-            .await;
-            let mapped: Vec<_> = fresh.into_iter().map(anilist_to_result).collect();
-            if !mapped.is_empty() {
-                state.trending.set(lane, mapped.clone());
-                mapped
-            } else {
-                state.trending.get_stale(lane).unwrap_or_default()
+        Some(cached) => cached,
+        None => refresh_trending_lane(state, lane, country, is_adult).await,
+    }
+}
+
+async fn refresh_trending_lane(
+    state: &AppState,
+    lane: &str,
+    country: &str,
+    is_adult: bool,
+) -> Vec<DiscoverResult> {
+    let fresh = metadata::anilist::trending(
+        &state.http,
+        &state.config.anilist_url,
+        country,
+        is_adult,
+        50,
+    )
+    .await;
+    if fresh.is_empty() {
+        let stale = state.trending.get_stale(lane).unwrap_or_default();
+        state.trending.set(lane, stale.clone());
+        return stale;
+    }
+    let mapped: Vec<_> = fresh.into_iter().map(anilist_to_result).collect();
+    let generation = state.trending.set(lane, mapped.clone());
+    let state = state.clone();
+    let lane = lane.to_owned();
+    let mut enriched = mapped.clone();
+    tokio::spawn(async move {
+        let limit = settings::trending_per_source(&state.db).await;
+        for index in 0..limit.min(enriched.len()) {
+            let target = &enriched[index];
+            if target.author.is_none() && target.year.is_none() {
+                continue;
+            }
+            let known = std::collections::HashSet::from([target.source.clone()]);
+            let metadata = matching_metadata(&state, target, &known, None, true).await;
+            enriched[index].catalog_metadata = metadata;
+            if !state.trending.update(&lane, generation, &enriched) {
+                break;
             }
         }
-    }
+    });
+    mapped
 }
 
 async fn trending_manhwa(
@@ -834,16 +1157,7 @@ async fn trending_manhwa(
     State(state): State<AppState>,
 ) -> AppResult<Json<Vec<DiscoverResult>>> {
     let cached = anilist_trending_lane(&state, content::MANHWA, "KR", false).await;
-    let results = enrich_and_check_library(
-        &state.db,
-        &claims.user_id,
-        cached
-            .into_iter()
-            .take(settings::trending_per_source(&state.db).await)
-            .collect(),
-    )
-    .await?;
-    Ok(Json(results))
+    present_trending(&state, &claims, cached).await
 }
 
 async fn trending_manhua(
@@ -851,16 +1165,7 @@ async fn trending_manhua(
     State(state): State<AppState>,
 ) -> AppResult<Json<Vec<DiscoverResult>>> {
     let cached = anilist_trending_lane(&state, content::MANHUA, "CN", false).await;
-    let results = enrich_and_check_library(
-        &state.db,
-        &claims.user_id,
-        cached
-            .into_iter()
-            .take(settings::trending_per_source(&state.db).await)
-            .collect(),
-    )
-    .await?;
-    Ok(Json(results))
+    present_trending(&state, &claims, cached).await
 }
 
 async fn trending_adult_manhwa(
@@ -871,16 +1176,7 @@ async fn trending_adult_manhwa(
         return Err(AppError::Forbidden);
     }
     let cached = anilist_trending_lane(&state, "adult-manhwa", "KR", true).await;
-    let results = enrich_and_check_library(
-        &state.db,
-        &claims.user_id,
-        cached
-            .into_iter()
-            .take(settings::trending_per_source(&state.db).await)
-            .collect(),
-    )
-    .await?;
-    Ok(Json(results))
+    present_trending(&state, &claims, cached).await
 }
 
 // ── POST /add ────────────────────────────────────────────────────────────
@@ -941,6 +1237,7 @@ async fn add(
         .clone()
         .filter(|_| meta_source.as_deref() == Some("mangaupdates"));
 
+    let _add = state.add_title.lock().await;
     let mut existing = None;
     if let (Some(src), Some(sid)) = (&meta_source, &meta_source_id) {
         existing = titles::find_id_by_metadata_source(&state.db, src, sid).await?;
@@ -957,10 +1254,12 @@ async fn add(
             mangaupdates_id: meta_source_id.clone().unwrap_or_default(),
             title: body.title.clone(),
             content_type: body.content_type.clone(),
+            author: body.author.clone(),
+            year: body.year.and_then(|year| i32::try_from(year).ok()),
             localized_titles: body.localized_titles.clone(),
             ..Default::default()
         };
-        existing = discover::check_in_library(&state.db, &claims.user_id, &candidate).await?;
+        existing = discover::find_work(&state.db, None, &candidate).await?;
     }
 
     let title_id = if let Some(id) = existing {
@@ -1012,6 +1311,57 @@ async fn add(
 
     titles::insert_user_title_if_absent(&state.db, &claims.user_id, &title_id).await?;
 
+    if let (Some(source), Some(external_id)) = (&meta_source, &meta_source_id) {
+        if let Some(mut catalog) = state.trending.find(source, external_id) {
+            let providers = std::mem::take(&mut catalog.catalog_metadata);
+            for mut provider in std::iter::once(catalog).chain(providers) {
+                let known = titles::find_id_by_metadata_source(
+                    &state.db,
+                    &provider.source,
+                    &provider.mangaupdates_id,
+                )
+                .await?;
+                if known.as_deref().is_some_and(|known| known != title_id) {
+                    continue;
+                }
+                tag_metadata(&mut provider, None);
+                metadata::values::save_search(
+                    &state.db,
+                    &title_id,
+                    &provider.source,
+                    &provider.mangaupdates_id,
+                    metadata::values::Payload {
+                        titles: provider.localized_titles,
+                        descriptions: provider.localized_descriptions,
+                        rating: provider.rating,
+                    },
+                )
+                .await?;
+            }
+        } else {
+            metadata::values::save_search(
+                &state.db,
+                &title_id,
+                source,
+                external_id,
+                metadata::values::Payload {
+                    titles: Vec::new(),
+                    descriptions: body
+                        .description
+                        .as_ref()
+                        .map(|text| metadata::values::Description {
+                            text: text.clone(),
+                            language: None,
+                        })
+                        .into_iter()
+                        .collect(),
+                    rating: None,
+                },
+            )
+            .await?;
+        }
+    }
+
     if let Some(source) = &meta_source {
         let mut names_by_source = std::collections::BTreeMap::<String, Vec<_>>::new();
         for name in body.localized_titles {
@@ -1021,17 +1371,16 @@ async fn add(
                 .push(name);
         }
         for (source, names) in names_by_source {
-            localization::import(&state.db, &title_id, &source, names).await?;
+            let external_id = (Some(&source) == meta_source.as_ref())
+                .then_some(meta_source_id.as_deref())
+                .flatten();
+            localization::import_external(&state.db, &title_id, &source, external_id, names)
+                .await?;
         }
     }
 
-    spawn_add_manga_background(
-        &state,
-        title_id.clone(),
-        meta_source,
-        meta_source_id,
-        resolved_cover,
-    );
+    drop(_add);
+    spawn_add_manga_background(&state, title_id.clone(), resolved_cover);
 
     let item = titles::fetch_title(&state.db, &title_id, &claims.user_id)
         .await?
@@ -1047,13 +1396,7 @@ async fn add(
 }
 
 /// Enrich known identities before matching, then enrich any newly linked sources.
-fn spawn_add_manga_background(
-    state: &AppState,
-    title_id: String,
-    meta_source: Option<String>,
-    meta_source_id: Option<String>,
-    resolved_cover: Option<String>,
-) {
+fn spawn_add_manga_background(state: &AppState, title_id: String, resolved_cover: Option<String>) {
     let state = state.clone();
     tokio::spawn(async move {
         let db = &state.db;
@@ -1073,23 +1416,6 @@ fn spawn_add_manga_background(
             return;
         };
 
-        if meta_source.as_deref() == Some(discover::ROYALROAD) {
-            if let Some(id) = &meta_source_id {
-                if let Ok(meta) = metadata::royalroad::meta(http, plugin_host_url, id).await {
-                    titles::coalesce_update_title(
-                        db,
-                        &title_id,
-                        meta.description.as_deref(),
-                        meta.author.as_deref(),
-                        None,
-                        meta.tags.as_deref(),
-                    )
-                    .await
-                    .ok();
-                }
-            }
-        }
-
         discover::match_sources(
             db,
             http,
@@ -1100,6 +1426,9 @@ fn spawn_add_manga_background(
             title.is_explicit,
         )
         .await;
+        if let Err(error) = enrich_library_matches(&state, &title_id).await {
+            tracing::warn!(%title_id, %error, "Could not match metadata providers");
+        }
         metadata::enrich_titles(&state, &title_id, &mut seen).await;
 
         titles::append_sync_log(db, &title_id, "Sync complete").await;

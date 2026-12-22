@@ -681,11 +681,17 @@ pub async fn find_id_by_metadata_source(
     metadata_source: &str,
     metadata_source_id: &str,
 ) -> sqlx::Result<Option<String>> {
-    sqlx::query_scalar("SELECT id FROM titles WHERE metadata_source = ? AND metadata_source_id = ?")
-        .bind(metadata_source)
-        .bind(metadata_source_id)
-        .fetch_optional(pool)
-        .await
+    sqlx::query_scalar(
+        "SELECT id FROM (
+            SELECT id FROM titles WHERE metadata_source = ?1 AND metadata_source_id = ?2
+            UNION SELECT title_id FROM title_sources WHERE source = ?1 AND source_id = ?2
+            UNION SELECT title_id FROM title_source_metadata WHERE source = ?1 AND external_id = ?2
+         ) ORDER BY id LIMIT 1",
+    )
+    .bind(metadata_source)
+    .bind(metadata_source_id)
+    .fetch_optional(pool)
+    .await
 }
 
 pub async fn find_id_by_mangaupdates_id(
@@ -707,16 +713,13 @@ pub async fn find_owned_id_by_metadata_source(
     metadata_source: &str,
     metadata_source_id: &str,
 ) -> sqlx::Result<Option<String>> {
-    sqlx::query_scalar(
-        "SELECT t.id FROM titles t \
-         WHERE t.metadata_source = ? AND t.metadata_source_id = ? \
-         AND EXISTS(SELECT 1 FROM user_titles ut WHERE ut.user_id = ? AND ut.title_id = t.id)",
-    )
-    .bind(metadata_source)
-    .bind(metadata_source_id)
-    .bind(user_id)
-    .fetch_optional(pool)
-    .await
+    let id = find_id_by_metadata_source(pool, metadata_source, metadata_source_id).await?;
+    if let Some(id) = id {
+        if is_owned(pool, user_id, &id).await? {
+            return Ok(Some(id));
+        }
+    }
+    Ok(None)
 }
 
 /// User-scoped variant of `find_id_by_mangaupdates_id` — feeds

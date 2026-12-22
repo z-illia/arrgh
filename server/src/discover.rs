@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
 
 use crate::localization::{ImportedTitle, Preferences};
+use crate::metadata::values::{Description, Payload, Rating};
 use crate::{chapters, content, sources, titles};
 
 #[derive(Clone, Debug, Serialize, Deserialize, Default)]
@@ -25,6 +26,11 @@ pub struct DiscoverResult {
     #[serde(default)]
     pub matched_sources: Vec<String>,
     pub description: Option<String>,
+    #[serde(default)]
+    pub localized_descriptions: Vec<Description>,
+    pub rating: Option<Rating>,
+    #[serde(skip)]
+    pub catalog_metadata: Vec<DiscoverResult>,
     pub cover_url: Option<String>,
     pub status: String,
     pub author: Option<String>,
@@ -103,6 +109,39 @@ impl DiscoverResult {
             .chain(self.localized_titles.iter().map(|name| name.title.as_str()))
     }
 
+    pub fn same_work(&self, candidate: &Self) -> bool {
+        if self.content_type != candidate.content_type || self.is_explicit != candidate.is_explicit
+        {
+            return false;
+        }
+        let author = self
+            .author
+            .as_deref()
+            .zip(candidate.author.as_deref())
+            .map(|(a, b)| normalize_title(a) == normalize_title(b));
+        let year = self.year.zip(candidate.year).map(|(a, b)| a == b);
+        if author == Some(false) || year == Some(false) {
+            return false;
+        }
+        let names: std::collections::HashSet<_> = self.names().map(normalize_title).collect();
+        let shared_original = self
+            .localized_titles
+            .iter()
+            .filter(|name| name.is_original)
+            .any(|original| {
+                candidate
+                    .localized_titles
+                    .iter()
+                    .filter(|name| name.is_original)
+                    .any(|name| normalize_title(&original.title) == normalize_title(&name.title))
+            });
+        (author == Some(true) || (year == Some(true) && shared_original))
+            && candidate
+                .names()
+                .map(normalize_title)
+                .any(|name| !name.is_empty() && names.contains(&name))
+    }
+
     pub fn matches_phrase(&self, normalized_query: &str) -> bool {
         self.names()
             .any(|name| relevance(&normalize_title(name), normalized_query) > 0)
@@ -126,6 +165,17 @@ impl DiscoverResult {
             })
             .map(|name| name.title.clone())
             .or_else(|| Some(self.title.clone()));
+        let description = preferences
+            .languages()
+            .find_map(|code| {
+                self.localized_descriptions
+                    .iter()
+                    .find(|value| value.language.as_deref() == Some(code))
+            })
+            .or_else(|| self.localized_descriptions.first());
+        if let Some(description) = description {
+            self.description = Some(description.text.clone());
+        }
         self.original_title = self
             .localized_titles
             .iter()
@@ -211,7 +261,20 @@ impl ResultGroup {
             || ((a.via_source || b.via_source)
                 && comics(&a.content_type)
                 && comics(&b.content_type));
-        same_id || (same_kind && !self.names.is_disjoint(&other.names))
+        let author_conflict = a
+            .author
+            .as_deref()
+            .zip(b.author.as_deref())
+            .is_some_and(|(left, right)| normalize_title(left) != normalize_title(right));
+        let year_conflict = a
+            .year
+            .zip(b.year)
+            .is_some_and(|(left, right)| left != right);
+        same_id
+            || (same_kind
+                && !author_conflict
+                && !year_conflict
+                && !self.names.is_disjoint(&other.names))
     }
 
     fn merge(&mut self, other: Self) {
@@ -236,6 +299,11 @@ impl ResultGroup {
         for name in hit.localized_titles {
             if !item.localized_titles.contains(&name) {
                 item.localized_titles.push(name);
+            }
+        }
+        for description in hit.localized_descriptions {
+            if !item.localized_descriptions.contains(&description) {
+                item.localized_descriptions.push(description);
             }
         }
         for source in hit.matched_sources {
@@ -324,7 +392,7 @@ pub fn merge_fan_out(results: Vec<DiscoverResult>, query: &str) -> Vec<DiscoverR
 /// One source plugin's raw `/search` JSON hit — same fields `match_sources` already tolerates
 /// being absent, plus the richer optional ones this codebase's source plugins already return
 /// (novelfull et al.) for a normal search response.
-#[derive(Default, serde::Deserialize)]
+#[derive(Clone, Default, serde::Deserialize)]
 pub struct SourceSearchHit {
     pub id: Option<String>,
     pub title: Option<String>,
@@ -336,6 +404,11 @@ pub struct SourceSearchHit {
     #[serde(default)]
     pub localized_titles: Vec<ImportedTitle>,
     pub description: Option<String>,
+    pub description_language: Option<String>,
+    pub title_language: Option<String>,
+    #[serde(default)]
+    pub localized_descriptions: Vec<Description>,
+    pub rating: Option<Rating>,
     pub cover_url: Option<String>,
     pub status: Option<String>,
     pub author: Option<String>,
@@ -343,51 +416,92 @@ pub struct SourceSearchHit {
     pub tags: Option<String>,
 }
 
+impl SourceSearchHit {
+    pub fn into_metadata(self, source: &str, fallback: Option<&str>) -> Payload {
+        let code = |language: Option<String>| {
+            language
+                .as_deref()
+                .and_then(crate::localization::language)
+                .or_else(|| fallback.map(str::to_owned))
+        };
+        let title_language = code(self.title_language);
+        let titles = self
+            .localized_titles
+            .into_iter()
+            .map(|mut name| {
+                name.language = code(name.language);
+                name
+            })
+            .chain(self.title.into_iter().map(|title| ImportedTitle {
+                title,
+                source: None,
+                language: title_language.clone(),
+                is_original: false,
+            }))
+            .chain(self.localized_title.into_iter().map(|title| ImportedTitle {
+                title,
+                source: None,
+                language:
+                    code(None).or_else(|| matches!(source, "comx" | "com-x").then(|| "ru".into())),
+                is_original: false,
+            }))
+            .chain(self.aliases.into_iter().map(|title| ImportedTitle {
+                title,
+                source: None,
+                language: code(None),
+                is_original: false,
+            }))
+            .collect();
+        let description_language = code(self.description_language);
+        let descriptions = self
+            .localized_descriptions
+            .into_iter()
+            .map(|mut value| {
+                value.language = code(value.language);
+                value
+            })
+            .chain(self.description.into_iter().map(|text| Description {
+                text,
+                language: description_language.clone(),
+            }))
+            .filter(|item| !item.text.trim().is_empty())
+            .collect();
+        let rating = self
+            .rating
+            .and_then(|rating| Rating::new(source, rating.value, rating.scale, rating.votes));
+        Payload {
+            titles,
+            descriptions,
+            rating,
+        }
+    }
+}
+
 /// Maps one source's search hit into a `DiscoverResult` for source-fallback (spec 036/FR-001,
 /// FR-006). `content_type` is the content type being probed, not read from the hit itself — this
 /// codebase's source plugins don't reliably report their own content type, and the caller already
 /// knows which one it's asking about. Returns `None` for a hit missing an id or title, same
-/// leniency `match_sources`'s own `PluginSearchResult` already applies.
+/// leniency source matching already applies.
 pub fn source_hit_to_result(
     hit: SourceSearchHit,
     source_key: &str,
     content_type: &str,
 ) -> Option<DiscoverResult> {
-    let id = hit.id.filter(|s| !s.is_empty())?;
-    let title = hit.title.filter(|s| !s.is_empty())?;
-    let mut names = hit.localized_titles;
-    if let Some(title) = hit.localized_title.filter(|value| !value.trim().is_empty()) {
-        names.push(ImportedTitle {
-            source: None,
-            title,
-            language: matches!(source_key, "comx" | "com-x").then(|| "ru".to_owned()),
-            is_original: false,
-        });
-    }
-    names.extend(
-        hit.aliases
-            .into_iter()
-            .filter(|a| !a.trim().is_empty())
-            .map(|title| ImportedTitle {
-                source: None,
-                title,
-                language: None,
-                is_original: false,
-            }),
-    );
+    let id = hit.id.clone().filter(|s| !s.is_empty())?;
+    let title = hit.title.clone().filter(|s| !s.is_empty())?;
+    let payload = hit.clone().into_metadata(source_key, None);
     Some(DiscoverResult {
         mangaupdates_id: id,
-        title: if matches!(source_key, "comx" | "com-x") {
-            names
-                .iter()
-                .find(|name| name.language.as_deref() == Some("ru"))
-                .map_or(title, |name| name.title.clone())
-        } else {
-            title
-        },
-        localized_titles: names,
+        title: hit
+            .localized_title
+            .clone()
+            .filter(|_| matches!(source_key, "comx" | "com-x"))
+            .unwrap_or(title),
+        localized_titles: payload.titles,
         is_explicit: hit.is_explicit.unwrap_or_default(),
         description: hit.description,
+        localized_descriptions: payload.descriptions,
+        rating: payload.rating,
         cover_url: hit.cover_url,
         status: hit.status.unwrap_or_else(|| "unknown".to_string()),
         author: hit.author,
@@ -479,14 +593,6 @@ pub async fn check_in_library(
         {
             return Ok(Some(id));
         }
-        let linked: Option<String> = sqlx::query_scalar(
-            "SELECT ts.title_id FROM title_sources ts JOIN user_titles ut ON ut.title_id = ts.title_id
-             WHERE ut.user_id = ? AND ts.source = ? AND ts.source_id = ? LIMIT 1",
-        ).bind(user_id).bind(&result.source).bind(&result.mangaupdates_id)
-            .fetch_optional(pool).await?;
-        if linked.is_some() {
-            return Ok(linked);
-        }
     }
     if result.source == "mangaupdates" && !result.mangaupdates_id.is_empty() {
         if let Some(id) =
@@ -495,24 +601,64 @@ pub async fn check_in_library(
             return Ok(Some(id));
         }
     }
+    find_work(pool, Some(user_id), result).await
+}
+
+pub async fn find_work(
+    pool: &SqlitePool,
+    owner: Option<&str>,
+    result: &DiscoverResult,
+) -> sqlx::Result<Option<String>> {
     let names: std::collections::HashSet<_> = result
         .names()
         .map(normalize_title)
         .filter(|name| !name.is_empty())
         .collect();
-    let owned =
-        titles::list_owned_names_by_content_type(pool, user_id, &result.content_type).await?;
-    // Ambiguous aliases can belong to several works in the same user's library.
-    let mut matching_ids = owned
+    let rows: Vec<(String, String, Option<String>, Option<i32>, bool)> = sqlx::query_as(
+        "SELECT t.id, t.title, t.author, t.year, 0 FROM titles t
+         WHERE t.content_type = ? AND (? IS NULL OR EXISTS
+            (SELECT 1 FROM user_titles u WHERE u.title_id = t.id AND u.user_id = ?))
+         UNION ALL
+         SELECT t.id, a.alias, t.author, t.year, a.is_original FROM titles t
+         JOIN title_aliases a ON a.title_id = t.id
+         WHERE t.content_type = ? AND (? IS NULL OR EXISTS
+            (SELECT 1 FROM user_titles u WHERE u.title_id = t.id AND u.user_id = ?))",
+    )
+    .bind(&result.content_type)
+    .bind(owner)
+    .bind(owner)
+    .bind(&result.content_type)
+    .bind(owner)
+    .bind(owner)
+    .fetch_all(pool)
+    .await?;
+    let originals: std::collections::HashSet<_> = result
+        .localized_titles
         .iter()
-        .filter(|(_, name)| names.contains(&normalize_title(name)))
-        .map(|(id, _)| id)
-        .collect::<std::collections::HashSet<_>>();
-    Ok(if matching_ids.len() == 1 {
-        matching_ids.drain().next().cloned()
-    } else {
-        None
-    })
+        .filter(|name| name.is_original)
+        .map(|name| normalize_title(&name.title))
+        .collect();
+    let matching: std::collections::HashSet<_> = rows
+        .into_iter()
+        .filter_map(|(id, name, author, year, original)| {
+            let name = normalize_title(&name);
+            let author_match = author
+                .as_deref()
+                .zip(result.author.as_deref())
+                .map(|(left, right)| normalize_title(left) == normalize_title(right));
+            let year_match = year.zip(result.year).map(|(left, right)| left == right);
+            let corroborated = author_match == Some(true)
+                || (original && originals.contains(&name) && year_match == Some(true));
+            (names.contains(&name)
+                && author_match != Some(false)
+                && year_match != Some(false)
+                && (corroborated || (owner.is_some() && result.source.is_empty())))
+            .then_some(id)
+        })
+        .collect();
+    Ok((matching.len() == 1)
+        .then(|| matching.into_iter().next())
+        .flatten())
 }
 
 // ── cover cache (`title_meta`) ───────────────────────────────────────────
@@ -659,10 +805,49 @@ pub async fn resolve_meta_cover(
 
 // ── source matching (ADR 0013 + ADR 0016) ───────────────────────────────
 
-#[derive(Deserialize)]
-struct PluginSearchResult {
-    id: Option<String>,
-    title: Option<String>,
+fn source_match_lock(host: &str) -> std::sync::Arc<tokio::sync::Mutex<()>> {
+    type HostLocks = std::collections::HashMap<String, std::sync::Weak<tokio::sync::Mutex<()>>>;
+    static LOCKS: std::sync::LazyLock<std::sync::Mutex<HostLocks>> =
+        std::sync::LazyLock::new(Default::default);
+
+    let mut locks = LOCKS.lock().unwrap();
+    if let Some(lock) = locks.get(host).and_then(std::sync::Weak::upgrade) {
+        return lock;
+    }
+    locks.retain(|_, lock| lock.strong_count() != 0);
+    let lock = std::sync::Arc::new(tokio::sync::Mutex::new(()));
+    locks.insert(host.to_owned(), std::sync::Arc::downgrade(&lock));
+    lock
+}
+
+pub(crate) async fn cached_miss(
+    pool: &SqlitePool,
+    title_id: &str,
+    source: &str,
+    query: &str,
+) -> bool {
+    sqlx::query_scalar::<_, bool>(
+        "SELECT EXISTS(SELECT 1 FROM source_match_cache WHERE title_id = ? AND source = ?
+         AND query = ? AND expires_at > unixepoch())",
+    )
+    .bind(title_id)
+    .bind(source)
+    .bind(query)
+    .fetch_one(pool)
+    .await
+    .unwrap_or(false)
+}
+
+pub(crate) async fn cache_miss(pool: &SqlitePool, title_id: &str, source: &str, query: &str) {
+    let _ = sqlx::query(
+        "INSERT INTO source_match_cache VALUES (?, ?, ?, unixepoch() + 86400)
+         ON CONFLICT(title_id, source, query) DO UPDATE SET expires_at = excluded.expires_at",
+    )
+    .bind(title_id)
+    .bind(source)
+    .bind(query)
+    .execute(pool)
+    .await;
 }
 
 /// After a title is added: query `external_sources` by content_type, call
@@ -693,6 +878,15 @@ pub async fn match_sources(
         return;
     }
 
+    let _guard = source_match_lock(plugin_host_url).lock_owned().await;
+    let profile: Option<(Option<String>, Option<i32>)> =
+        sqlx::query_as("SELECT author, year FROM titles WHERE id = ?")
+            .bind(title_id)
+            .fetch_optional(pool)
+            .await
+            .ok()
+            .flatten();
+    let (author, year) = profile.unwrap_or_default();
     let norm_target = normalize_title(title_name);
     let aliases = titles::list_title_aliases(pool, title_id)
         .await
@@ -703,9 +897,11 @@ pub async fn match_sources(
     // must not end matching for that source when an alias might still find it:
     // try each candidate name in turn, primary title first, until one search
     // response actually contains a match.
-    let candidate_names: Vec<&str> = std::iter::once(title_name)
+    let mut candidate_names: Vec<&str> = std::iter::once(title_name)
         .chain(aliases.iter().map(String::as_str))
         .collect();
+    let mut unique_names = std::collections::HashSet::new();
+    candidate_names.retain(|name| unique_names.insert(normalize_title(name)));
 
     // These are discovery queries. An existing association already identifies
     // the work, even if a newly added alias finds a different search result.
@@ -721,6 +917,9 @@ pub async fn match_sources(
         }
         let mut any_nonempty_results = false;
         for candidate in &candidate_names {
+            if cached_miss(pool, title_id, source_key, candidate).await {
+                continue;
+            }
             let search_url = format!(
                 "{}/{}/search?q={}",
                 plugin_host_url.trim_end_matches('/'),
@@ -728,7 +927,12 @@ pub async fn match_sources(
                 urlencoding::encode(candidate)
             );
 
-            let resp = match http.get(&search_url).send().await {
+            let resp = match http
+                .get(&search_url)
+                .timeout(std::time::Duration::from_secs(15))
+                .send()
+                .await
+            {
                 Ok(r) => r,
                 Err(e) if e.is_timeout() => {
                     // Soft failure — CF-protected source without CloakBrowser, or
@@ -777,7 +981,7 @@ pub async fn match_sources(
                 continue 'sources;
             }
 
-            let results: Vec<PluginSearchResult> = match resp.json().await {
+            let results: Vec<SourceSearchHit> = match resp.json().await {
                 Ok(r) => r,
                 Err(e) => {
                     titles::append_sync_log(
@@ -790,24 +994,45 @@ pub async fn match_sources(
                     continue 'sources;
                 }
             };
-            if results.is_empty() {
-                continue;
-            }
-            any_nonempty_results = true;
-
-            let matched = results.iter().find(|r| {
-                let norm_result = normalize_title(r.title.as_deref().unwrap_or(""));
-                title_matches(&norm_result, &norm_target)
-                    || norm_aliases
-                        .iter()
-                        .any(|na| title_matches(&norm_result, na))
+            any_nonempty_results |= !results.is_empty();
+            let mut matches = results.into_iter().filter(|result| {
+                if result
+                    .content_type
+                    .as_deref()
+                    .is_some_and(|kind| kind != content_type)
+                    || result
+                        .year
+                        .zip(year)
+                        .is_some_and(|(left, right)| left != right)
+                    || result.author.as_deref().zip(author.as_deref()).is_some_and(
+                        |(left, right)| normalize_title(left) != normalize_title(right),
+                    )
+                {
+                    return false;
+                }
+                result
+                    .title
+                    .iter()
+                    .chain(result.aliases.iter())
+                    .chain(result.localized_titles.iter().map(|name| &name.title))
+                    .map(|name| normalize_title(name))
+                    .any(|name| name == norm_target || norm_aliases.contains(&name))
             });
-            let Some(matched) = matched else {
+            let Some(matched) = matches.next().filter(|_| matches.next().is_none()) else {
+                cache_miss(pool, title_id, source_key, candidate).await;
                 continue;
             };
-            let Some(source_id) = matched.id.as_deref().filter(|s| !s.is_empty()) else {
+            let Some(source_id) = matched.id.clone().filter(|id| !id.is_empty()) else {
                 continue;
             };
+            let source_id = source_id.as_str();
+            if let Ok(Some(other)) =
+                titles::find_id_by_metadata_source(pool, source_key, source_id).await
+            {
+                if other != title_id {
+                    continue 'sources;
+                }
+            }
 
             titles::append_sync_log(
                 pool,
@@ -823,6 +1048,17 @@ pub async fn match_sources(
                     tracing::warn!(%title_id, %source_key, %error, "Could not link matched source");
                 }
                 continue 'sources;
+            }
+
+            let fallback =
+                sources::metadata_language(pool, http, plugin_host_url, source_key).await;
+            let payload = matched.into_metadata(source_key, fallback.as_deref());
+            // Store search metadata right away. A detail endpoint may add more fields later.
+            if let Err(error) =
+                crate::metadata::values::save_search(pool, title_id, source_key, source_id, payload)
+                    .await
+            {
+                tracing::warn!(%title_id, %source_key, %error, "Could not import source search metadata");
             }
 
             match chapters::sync_from_source(
@@ -938,6 +1174,28 @@ mod tests {
         assert_eq!(designated_authority("hentai"), "nhentai");
         assert_eq!(designated_authority("manga"), "mangaupdates");
         assert_eq!(designated_authority("unknown"), "mangaupdates");
+    }
+
+    #[test]
+    fn cross_provider_match_requires_evidence_and_rejects_conflicts() {
+        let mut reference = result("anilist", "Sky Gate", "manga");
+        reference.author = Some("An Author".into());
+        reference.year = Some(2020);
+        reference.localized_titles.push(ImportedTitle {
+            source: None,
+            title: "Небесна брама".into(),
+            language: Some("uk".into()),
+            is_original: false,
+        });
+        let mut candidate = result("fixture", "Небесна брама", "manga");
+        assert!(!reference.same_work(&candidate));
+        candidate.author = Some("An Author".into());
+        assert!(reference.same_work(&candidate));
+        candidate.year = Some(2021);
+        assert!(!reference.same_work(&candidate));
+        candidate.year = Some(2020);
+        candidate.content_type = "manhwa".into();
+        assert!(!reference.same_work(&candidate));
     }
 
     // spec: 036/FR-001, 036/FR-006

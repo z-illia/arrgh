@@ -192,6 +192,20 @@
   <div class="max-w-5xl w-full mx-auto px-4 md:px-6 py-6">
     <div class="grid grid-cols-1 md:grid-cols-[1fr_272px] gap-6 items-start">
       <div class="space-y-6 min-w-0 order-2 md:order-1">
+        {#if store.manga?.ratings?.length}
+          <section>
+            <SectionHeading>{t("metadata.ratings")}</SectionHeading>
+            <ul class="mt-2 space-y-1 text-sm text-muted-foreground">
+              {#each store.manga.ratings as rating (rating.source)}
+                <li>{rating.source} · {rating.normalized.toFixed(1)}/10
+                  {#if rating.scale !== 10} ({rating.value}/{rating.scale}){/if}
+                  {#if rating.votes !== null} · {t("metadata.votes", { count: rating.votes })}{/if}
+                </li>
+              {/each}
+            </ul>
+          </section>
+        {/if}
+
         {#if store.manga?.description}
           <section>
             <button class="flex items-center gap-1.5 w-full text-left group" onclick={() => (synopsisOpen = !synopsisOpen)}>

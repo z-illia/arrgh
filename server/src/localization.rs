@@ -9,12 +9,15 @@ use crate::error::{AppError, AppResult};
 pub struct Preferences {
     pub preferred_metadata_language: Option<String>,
     pub metadata_language_priority: Vec<String>,
+    #[serde(default)]
+    pub rating_source_priority: Option<Vec<String>>,
 }
 
 impl Default for Preferences {
     fn default() -> Self {
         Self {
             preferred_metadata_language: None,
+            rating_source_priority: Some(Vec::new()),
             metadata_language_priority: ["uk", "ru", "en", "ja"].map(String::from).to_vec(),
         }
     }
@@ -48,16 +51,27 @@ impl Preferences {
             .map(String::as_str)
     }
 
+    pub fn sort_ratings(&self, ratings: &mut [crate::metadata::values::Rating]) {
+        ratings.sort_by_key(|rating| {
+            self.rating_source_priority
+                .iter()
+                .flatten()
+                .position(|source| source == &rating.source)
+                .unwrap_or(usize::MAX)
+        });
+    }
+
     pub async fn load(pool: &SqlitePool, user_id: &str) -> sqlx::Result<Self> {
-        let row: Option<(Option<String>, String)> = sqlx::query_as(
-            "SELECT preferred_metadata_language, metadata_language_priority
+        let row: Option<(Option<String>, String, String)> = sqlx::query_as(
+            "SELECT preferred_metadata_language, metadata_language_priority, rating_source_priority
              FROM user_metadata_preferences WHERE user_id = ?",
         )
         .bind(user_id)
         .fetch_optional(pool)
         .await?;
         Ok(
-            row.map_or_else(Self::default, |(preferred, priority)| Self {
+            row.map_or_else(Self::default, |(preferred, priority, ratings)| Self {
+                rating_source_priority: Some(serde_json::from_str(&ratings).unwrap_or_default()),
                 preferred_metadata_language: preferred,
                 metadata_language_priority: serde_json::from_str(&priority)
                     .unwrap_or_else(|_| Self::default().metadata_language_priority),
@@ -84,18 +98,31 @@ impl Preferences {
             }
         }
         self.metadata_language_priority = priority;
+        if let Some(ratings) = &mut self.rating_source_priority {
+            ratings.retain(|source| !source.trim().is_empty());
+            if ratings.len() > 50 || ratings.iter().any(|source| source.len() > 100) {
+                return Err(AppError::UnprocessableEntity(
+                    "Invalid rating source priority".into(),
+                ));
+            }
+        }
         sqlx::query(
-            "INSERT INTO user_metadata_preferences VALUES (?, ?, ?)
+            "INSERT INTO user_metadata_preferences
+             (user_id, preferred_metadata_language, metadata_language_priority, rating_source_priority)
+             VALUES (?, ?, ?, COALESCE(?, '[]'))
              ON CONFLICT(user_id) DO UPDATE SET
              preferred_metadata_language = excluded.preferred_metadata_language,
-             metadata_language_priority = excluded.metadata_language_priority",
+             metadata_language_priority = excluded.metadata_language_priority,
+             rating_source_priority = COALESCE(?, user_metadata_preferences.rating_source_priority)",
         )
         .bind(user_id)
         .bind(&self.preferred_metadata_language)
         .bind(serde_json::json!(self.metadata_language_priority).to_string())
+        .bind(self.rating_source_priority.as_ref().map(|ratings| serde_json::json!(ratings).to_string()))
+        .bind(self.rating_source_priority.as_ref().map(|ratings| serde_json::json!(ratings).to_string()))
         .execute(pool)
         .await?;
-        Ok(self)
+        Self::load(pool, user_id).await.map_err(Into::into)
     }
 }
 
@@ -107,6 +134,8 @@ pub struct LocalizedTitle {
     pub source: Option<String>,
     pub is_original: bool,
     pub user_managed: bool,
+    pub external_id: Option<String>,
+    pub updated_at: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -125,7 +154,28 @@ pub async fn import(
     source: &str,
     candidates: Vec<ImportedTitle>,
 ) -> sqlx::Result<()> {
+    import_external(pool, title_id, source, None, candidates).await
+}
+
+pub async fn import_external(
+    pool: &SqlitePool,
+    title_id: &str,
+    source: &str,
+    external_id: Option<&str>,
+    candidates: Vec<ImportedTitle>,
+) -> sqlx::Result<()> {
     let mut tx = pool.begin().await?;
+    import_into(&mut tx, title_id, source, external_id, candidates).await?;
+    tx.commit().await
+}
+
+pub(crate) async fn import_into(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    title_id: &str,
+    source: &str,
+    external_id: Option<&str>,
+    candidates: Vec<ImportedTitle>,
+) -> sqlx::Result<()> {
     for candidate in candidates {
         let alias = candidate.title.trim();
         if alias.is_empty() {
@@ -138,7 +188,8 @@ pub async fn import(
             "INSERT INTO title_aliases (id, title_id, alias, language, source, is_original, user_managed)
              SELECT ?, ?, ?, ?, ?, ?, 0 WHERE NOT EXISTS (
                  SELECT 1 FROM title_aliases WHERE title_id = ? AND alias = ? COLLATE NOCASE
-                 AND source = ? AND (user_managed = 1 OR language IS ? OR language IS NULL)
+                 AND source = ? AND (external_id IS ? OR external_id IS NULL)
+                 AND (user_managed = 1 OR language IS ? OR language IS NULL)
              )",
         )
         .bind(uuid::Uuid::new_v4().to_string())
@@ -150,33 +201,36 @@ pub async fn import(
         .bind(title_id)
         .bind(alias)
         .bind(source)
+        .bind(external_id)
         .bind(&code)
-        .execute(&mut *tx)
+        .execute(&mut **tx)
         .await?;
-        if code.is_some() || candidate.is_original {
-            sqlx::query(
+        sqlx::query(
                 "UPDATE title_aliases SET language = COALESCE(language, ?),
-                 is_original = MAX(is_original, ?)
+                 is_original = MAX(is_original, ?), external_id = COALESCE(external_id, ?),
+                 updated_at = CURRENT_TIMESTAMP
                  WHERE title_id = ? AND alias = ? COLLATE NOCASE AND user_managed = 0
-                 AND source = ? AND (language IS NULL OR language IS ?)",
+                 AND source = ? AND (external_id IS ? OR external_id IS NULL) AND (language IS NULL OR language IS ?)",
             )
             .bind(&code)
             .bind(candidate.is_original)
+            .bind(external_id)
             .bind(title_id)
             .bind(alias)
             .bind(source)
+            .bind(external_id)
             .bind(&code)
-            .execute(&mut *tx)
+            .execute(&mut **tx)
             .await?;
-        }
     }
-    tx.commit().await
+    Ok(())
 }
 
 #[derive(Default)]
 pub struct TitleNames {
     pub aliases: Vec<LocalizedTitle>,
     pub selection: Option<Option<String>>,
+    pub metadata: Vec<crate::metadata::values::Record>,
 }
 
 impl TitleNames {
@@ -200,6 +254,28 @@ impl TitleNames {
             .map_or(canonical, |a| &a.alias)
     }
 
+    pub fn description(&self, preferences: &Preferences) -> Option<&str> {
+        let values = || self.metadata.iter().flat_map(|record| &record.descriptions);
+        preferences
+            .languages()
+            .find_map(|code| values().find(|value| value.language.as_deref() == Some(code)))
+            .or_else(|| values().next())
+            .map(|value| value.text.as_str())
+    }
+
+    pub fn ratings(&self, preferences: &Preferences) -> Vec<crate::metadata::values::Rating> {
+        let mut seen = std::collections::HashSet::new();
+        let mut ratings: Vec<_> = self
+            .metadata
+            .iter()
+            .filter_map(|record| record.rating.as_ref())
+            .filter(|rating| seen.insert(&rating.source))
+            .cloned()
+            .collect();
+        preferences.sort_ratings(&mut ratings);
+        ratings
+    }
+
     pub fn original(&self) -> Option<&str> {
         self.aliases
             .iter()
@@ -215,15 +291,41 @@ pub async fn load_names(
 ) -> sqlx::Result<HashMap<String, TitleNames>> {
     let ids = serde_json::json!(title_ids).to_string();
     let mut names = HashMap::<String, TitleNames>::new();
-    let rows: Vec<(String, String, String, Option<String>, Option<String>, bool, bool)> =
-        sqlx::query_as(
-            "SELECT title_id, id, alias, language, source, is_original, user_managed
-             FROM title_aliases WHERE title_id IN (SELECT value FROM json_each(?))
-             ORDER BY user_managed DESC, CASE source WHEN 'mangadex' THEN 0 WHEN 'anilist' THEN 1 ELSE 2 END,
-             alias COLLATE BINARY, id",
-        )
-        .bind(&ids).fetch_all(pool).await?;
-    for (title_id, id, alias, language, source, is_original, user_managed) in rows {
+    let rows: Vec<(
+        String,
+        String,
+        String,
+        Option<String>,
+        Option<String>,
+        bool,
+        bool,
+        Option<String>,
+        Option<String>,
+    )> = sqlx::query_as(
+        "SELECT a.title_id, a.id, a.alias, a.language, a.source, a.is_original,
+                    a.user_managed, a.external_id, a.updated_at
+             FROM title_aliases a LEFT JOIN external_sources s ON s.source_key = a.source
+             WHERE a.title_id IN (SELECT value FROM json_each(?))
+             AND (a.user_managed = 1 OR COALESCE(s.enabled, 1) = 1)
+             ORDER BY a.user_managed DESC, COALESCE(s.priority, 100),
+             CASE a.source WHEN 'mangadex' THEN 0 WHEN 'anilist' THEN 1 ELSE 2 END,
+             a.source, a.updated_at DESC, a.alias COLLATE BINARY, a.id",
+    )
+    .bind(&ids)
+    .fetch_all(pool)
+    .await?;
+    for (
+        title_id,
+        id,
+        alias,
+        language,
+        source,
+        is_original,
+        user_managed,
+        external_id,
+        updated_at,
+    ) in rows
+    {
         names
             .entry(title_id)
             .or_default()
@@ -235,7 +337,16 @@ pub async fn load_names(
                 source,
                 is_original,
                 user_managed,
+                external_id,
+                updated_at,
             });
+    }
+    for record in crate::metadata::values::load(pool, &ids).await? {
+        names
+            .entry(record.title_id.clone())
+            .or_default()
+            .metadata
+            .push(record);
     }
     let selections: Vec<(String, Option<String>)> = sqlx::query_as(
         "SELECT title_id, alias_id FROM user_title_display

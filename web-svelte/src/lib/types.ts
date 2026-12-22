@@ -1,3 +1,11 @@
+export interface Rating {
+  source: string
+  value: number
+  scale: number
+  votes: number | null
+  normalized: number
+}
+
 export interface LocalizedTitle {
   id: string
   alias: string
@@ -10,6 +18,7 @@ export interface LocalizedTitle {
 export interface MetadataPreferences {
   preferred_metadata_language: string | null
   metadata_language_priority: string[]
+  rating_source_priority?: string[]
 }
 
 export type DisplayTitleSelection =
@@ -24,6 +33,7 @@ export interface Title {
   original_title?: string | null
   localized_titles?: LocalizedTitle[]
   display_title_selection?: DisplayTitleSelection
+  ratings?: Rating[]
   description: string | null
   cover_url: string | null
   status: string

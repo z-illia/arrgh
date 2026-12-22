@@ -18,6 +18,30 @@
   let installing = $state<string | null>(null)
   let browseError = $state('')
 
+  let languageError = $state('')
+  let savingLanguages = $state<string | null>(null)
+
+  async function saveLanguages(event: SubmitEvent, id: string) {
+    event.preventDefault()
+    if (!(event.currentTarget instanceof HTMLFormElement)) return
+    const data = new FormData(event.currentTarget)
+    const codes = (key: string) => data.has(`${key}_auto`) ? null :
+      String(data.get(key) ?? '').split(',').map((value) => value.trim()).filter(Boolean)
+    savingLanguages = id
+    languageError = ''
+    try {
+      await api.setSourceLanguages(id, {
+        content_languages: codes('content_languages'),
+        metadata_languages: codes('metadata_languages'),
+      })
+      reload()
+    } catch (error) {
+      languageError = errorText(error, 'metadata.saveError')
+    } finally {
+      savingLanguages = null
+    }
+  }
+
   function reload() {
     loading = true
     api.listSources()
@@ -108,7 +132,8 @@
   {:else}
     <div class="space-y-1.5">
       {#each sources as source (source.id)}
-        <div class="flex items-center gap-2 px-3 py-2 rounded-lg bg-muted/50">
+        <div class="px-3 py-2 rounded-lg bg-muted/50">
+        <div class="flex items-center gap-2">
           <div class="flex-1 min-w-0">
             <div class="flex items-center gap-2">
               <p class="text-sm font-medium truncate">{source.name}</p>
@@ -152,6 +177,28 @@
               <Trash2 class="w-3.5 h-3.5" />
             </button>
           {/if}
+        </div>
+        <details class="mt-2 text-xs">
+          <summary class="cursor-pointer">{t("sources.languages")}</summary>
+          <form class="space-y-2 py-2" onsubmit={(event) => saveLanguages(event, source.id)}>
+            {#each (['content_languages', 'metadata_languages'] as const) as key (key)}
+              <div class="flex flex-wrap items-center gap-2">
+                <label>
+                  {t(key === 'content_languages' ? "sources.contentLanguages" : "sources.metadataLanguages")}
+                  <input class="rounded bg-background px-2 py-1" name={key} value={source[key]?.join(', ') ?? ''}
+                    placeholder={source[key === 'content_languages' ? 'manifest_content_languages' : 'manifest_metadata_languages']?.join(', ') || 'uk, en'} />
+                </label>
+                <label class="flex items-center gap-1">
+                  <input type="checkbox" name={`${key}_auto`} checked={source[key] == null} />
+                  {t("sources.detectLanguages")}
+                </label>
+              </div>
+            {/each}
+            <p class="text-muted-foreground">{t("sources.languagesHint")}</p>
+            <button type="submit" disabled={savingLanguages !== null} class="rounded bg-primary text-primary-foreground px-2 py-1">{t("metadata.save")}</button>
+            {#if languageError}<p role="alert" class="text-destructive">{languageError}</p>{/if}
+          </form>
+        </details>
         </div>
       {/each}
     </div>

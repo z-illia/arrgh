@@ -3,6 +3,7 @@
 
 use serde_json::Value;
 
+use super::values::{Description, Payload, Rating};
 use crate::localization::ImportedTitle;
 
 pub const DEFAULT_ENDPOINT: &str = "https://graphql.anilist.co";
@@ -21,6 +22,8 @@ query ($search: String, $isAdult: Boolean) {
       coverImage { large }
       startDate { year }
       staff(perPage: 5) { nodes { name { full } } }
+      averageScore
+      stats { scoreDistribution { amount } }
       synonyms
     }
   }
@@ -40,6 +43,8 @@ query ($country: CountryCode, $isAdult: Boolean, $perPage: Int) {
       coverImage { large }
       startDate { year }
       staff(perPage: 5) { nodes { name { full } } }
+      averageScore
+      stats { scoreDistribution { amount } }
       synonyms
     }
   }
@@ -49,6 +54,9 @@ const SYNONYMS_QUERY: &str = r#"
 query ($id: Int) {
   Media(id: $id, type: MANGA) {
     synonyms
+    description(asHtml: false)
+    averageScore
+    stats { scoreDistribution { amount } }
     countryOfOrigin
     title { native romaji english }
   }
@@ -58,6 +66,7 @@ query ($id: Int) {
 pub struct AniListSeries {
     pub localized_titles: Vec<ImportedTitle>,
     pub source_id: String,
+    pub rating: Option<Rating>,
     pub title: String,
     pub description: Option<String>,
     pub cover_url: Option<String>,
@@ -123,6 +132,7 @@ pub async fn trending(
     let result: anyhow::Result<Vec<AniListSeries>> = async {
         let resp = http
             .post(endpoint)
+            .timeout(std::time::Duration::from_secs(12))
             .json(&serde_json::json!({
                 "query": TRENDING_QUERY,
                 "variables": { "country": country, "isAdult": is_adult, "perPage": limit },
@@ -141,11 +151,11 @@ pub async fn trending(
     result.unwrap_or_default()
 }
 
-pub async fn localized_titles(
+pub async fn detail(
     http: &reqwest::Client,
     endpoint: &str,
     media_id: &str,
-) -> anyhow::Result<Vec<ImportedTitle>> {
+) -> anyhow::Result<Payload> {
     let id = media_id.parse::<i64>()?;
     let json = http
         .post(endpoint)
@@ -158,7 +168,31 @@ pub async fn localized_titles(
         .await?;
     let media = &json["data"]["Media"];
     anyhow::ensure!(media.is_object(), "AniList returned no media");
-    Ok(map_localized_titles(media))
+    Ok(Payload {
+        titles: map_localized_titles(media),
+        descriptions: media["description"]
+            .as_str()
+            .filter(|text| !text.trim().is_empty())
+            .map(|text| Description {
+                text: text.into(),
+                language: None,
+            })
+            .into_iter()
+            .collect(),
+        rating: rating(media),
+    })
+}
+
+fn rating(media: &Value) -> Option<Rating> {
+    let votes = media["stats"]["scoreDistribution"]
+        .as_array()
+        .map(|scores| {
+            scores
+                .iter()
+                .filter_map(|score| score["amount"].as_u64())
+                .sum()
+        });
+    Rating::new("anilist", media["averageScore"].as_f64()?, 100.0, votes)
 }
 
 fn map_localized_titles(media: &Value) -> Vec<ImportedTitle> {
@@ -279,6 +313,7 @@ pub(crate) fn map_entry(item: &Value) -> Option<AniListSeries> {
 
     Some(AniListSeries {
         localized_titles: map_localized_titles(item),
+        rating: rating(item),
         source_id: id,
         title,
         description,

@@ -1203,3 +1203,71 @@ async fn localization_import_refresh_search_and_display_are_consistent() {
         )
     );
 }
+
+#[tokio::test]
+async fn descriptions_and_ratings_follow_account_priorities_without_reimport() {
+    use arrgh_server::localization::ImportedTitle;
+    use arrgh_server::metadata::values::{self, Description, Payload, Rating};
+
+    let state = common::build_state().await;
+    let user = common::seed_user(&state, "admin", "admin", true).await;
+    let id = common::seed_title(&state, "Canonical", false).await;
+    common::seed_user_title(&state, &user.id, &id).await;
+    for (source, language, heading, text, score, scale) in [
+        ("anilist", "en", "English", "English synopsis", 85.0, 100.0),
+        ("fixture", "uk", "Українська", "Український опис", 9.0, 10.0),
+    ] {
+        values::save(
+            &state.db,
+            &id,
+            source,
+            "external-1",
+            Payload {
+                titles: vec![ImportedTitle {
+                    source: None,
+                    title: heading.into(),
+                    language: Some(language.into()),
+                    is_original: false,
+                }],
+                descriptions: vec![Description {
+                    text: text.into(),
+                    language: Some(language.into()),
+                }],
+                rating: Rating::new(source, score, scale, Some(25)),
+            },
+        )
+        .await
+        .unwrap();
+    }
+
+    let token = common::token_for(&user);
+    let app = arrgh_server::api::router(state);
+    let uri = format!("/api/titles/{id}");
+    let detail = || send(&app, "GET", &uri, Some(&token), None);
+    let (_, initial) = detail().await;
+    assert_eq!(initial["display_title"], "Українська");
+    assert_eq!(initial["description"], "Український опис");
+    assert_eq!(initial["ratings"].as_array().unwrap().len(), 2);
+    assert_eq!(initial["source_metadata"][0]["external_id"], "external-1");
+    assert_eq!(initial["localized_titles"][0]["external_id"], "external-1");
+
+    let (status, _) = send(
+        &app,
+        "PUT",
+        "/api/settings/metadata",
+        Some(&token),
+        Some(json!({
+            "metadata_language_priority":["en", "uk"],
+            "rating_source_priority":["fixture", "anilist"]
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, updated) = detail().await;
+    assert_eq!(updated["display_title"], "English");
+    assert_eq!(updated["description"], "English synopsis");
+    assert_eq!(updated["ratings"][0]["source"], "fixture");
+    assert_eq!(updated["ratings"][1]["normalized"], 8.5);
+    assert_eq!(updated["ratings"][1]["scale"], 100.0);
+    assert_eq!(updated["ratings"][1]["votes"], 25);
+}

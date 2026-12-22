@@ -1,8 +1,9 @@
 import { ApiError } from './apiErrors'
 import { i18n } from './i18n.svelte'
-import type { AppSettings, Chapter, Title, PaginatedTitle, ReadProgress, SyncLogEntry, DisplayTitleSelection, MetadataPreferences } from './types'
+import type { AppSettings, Chapter, Title, PaginatedTitle, ReadProgress, SyncLogEntry, DisplayTitleSelection, MetadataPreferences, Rating } from './types'
 
 export interface SearchResult {
+  rating?: Rating | null
   mangaupdates_id: string
   title: string
   display_title?: string | null
@@ -97,7 +98,14 @@ export interface BackupRow {
   size_bytes: number
 }
 
-export interface SourceRow {
+export interface SourceLanguages {
+  content_languages: string[] | null
+  metadata_languages: string[] | null
+}
+
+export interface SourceRow extends Partial<SourceLanguages> {
+  manifest_content_languages?: string[]
+  manifest_metadata_languages?: string[]
   id: string
   name: string
   base_url: string
@@ -469,6 +477,7 @@ export const api = {
     post<void>('/api/sources', { base_url, api_key: api_key || undefined }),
   patchSource: (id: string, enabled: boolean) =>
     patch<void>(`/api/sources/${id}`, { enabled }),
+  setSourceLanguages: (id: string, languages: SourceLanguages) => patch<void>(`/api/sources/${id}`, languages),
   deleteSource: (id: string) => del(`/api/sources/${id}`),
 
   // Plugin index (admin only)

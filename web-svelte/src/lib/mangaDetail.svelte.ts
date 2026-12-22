@@ -111,8 +111,11 @@ export class MangaDetailStore {
 
     // Poll manga every 2s while syncing.
     $effect(() => {
-      if (this.manga?.sync_status !== 'syncing') return
-      const t = setInterval(() => this.fetchManga(), 2000)
+      if (!this.manga) return
+      const interval = this.manga.sync_status === 'syncing' ? 2000 : 30_000
+      const t = setInterval(() => {
+        if (document.visibilityState === 'visible') this.fetchManga()
+      }, interval)
       return () => clearInterval(t)
     })
 

@@ -30,6 +30,10 @@ struct SourceRowDto {
     enabled: bool,
     is_community: bool,
     priority: i64,
+    content_languages: Option<Vec<String>>,
+    metadata_languages: Option<Vec<String>>,
+    manifest_content_languages: Vec<String>,
+    manifest_metadata_languages: Vec<String>,
 }
 
 impl From<sources::SourceRow> for SourceRowDto {
@@ -49,6 +53,14 @@ impl From<sources::SourceRow> for SourceRowDto {
             enabled: s.enabled,
             is_community: s.is_community,
             priority: s.priority,
+            content_languages: s
+                .content_languages
+                .and_then(|value| serde_json::from_str(&value).ok()),
+            metadata_languages: s
+                .metadata_languages
+                .and_then(|value| serde_json::from_str(&value).ok()),
+            manifest_content_languages: Vec::new(),
+            manifest_metadata_languages: Vec::new(),
         }
     }
 }
@@ -58,7 +70,24 @@ async fn list(
     State(state): State<AppState>,
 ) -> AppResult<Json<Vec<SourceRowDto>>> {
     let rows = sources::list_ordered_by_created_at(&state.db).await?;
-    Ok(Json(rows.into_iter().map(SourceRowDto::from).collect()))
+    let manifests = sources::manifest_languages(&state.http, &state.config.plugin_host_url).await;
+    Ok(Json(
+        rows.into_iter()
+            .map(|row| {
+                let manifest = manifests
+                    .iter()
+                    .find(|item| Some(item.id.as_str()) == row.source_key.as_deref());
+                let mut dto = SourceRowDto::from(row);
+                if let Some(manifest) = manifest {
+                    dto.manifest_content_languages =
+                        sources::language_codes(&manifest.content_languages);
+                    dto.manifest_metadata_languages =
+                        sources::language_codes(&manifest.metadata_languages);
+                }
+                dto
+            })
+            .collect(),
+    ))
 }
 
 #[derive(Deserialize)]
@@ -78,8 +107,11 @@ async fn add(claims: Claims, Json(_body): Json<AddSourceBody>) -> AppResult<Stat
 
 #[derive(Deserialize)]
 struct PatchSourceBody {
-    #[serde(default)]
-    enabled: bool,
+    enabled: Option<bool>,
+    #[serde(default, deserialize_with = "present")]
+    content_languages: Option<Option<Vec<String>>>,
+    #[serde(default, deserialize_with = "present")]
+    metadata_languages: Option<Option<Vec<String>>>,
     priority: Option<i64>,
 }
 
@@ -94,10 +126,16 @@ async fn patch_source(
         .await?
         .ok_or(AppError::NotFound)?;
 
-    sources::update_enabled(&state.db, &id, body.enabled).await?;
-    if let Some(priority) = body.priority {
-        sources::update_priority(&state.db, &id, priority).await?;
-    }
+    let content = encode_languages(body.content_languages)?;
+    let metadata = encode_languages(body.metadata_languages)?;
+    sqlx::query(
+        "UPDATE external_sources SET enabled = COALESCE(?, enabled), priority = COALESCE(?, priority),
+           content_languages = CASE WHEN ? THEN ? ELSE content_languages END,
+           metadata_languages = CASE WHEN ? THEN ? ELSE metadata_languages END WHERE id = ?"
+    ).bind(body.enabled).bind(body.priority)
+      .bind(content.is_some()).bind(content.flatten())
+      .bind(metadata.is_some()).bind(metadata.flatten()).bind(id)
+      .execute(&state.db).await?;
 
     Ok(StatusCode::NO_CONTENT)
 }
@@ -112,4 +150,32 @@ async fn delete_source(
         return Err(AppError::NotFound);
     }
     Ok(StatusCode::NO_CONTENT)
+}
+
+fn present<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    T::deserialize(deserializer).map(Some)
+}
+
+fn encode_languages(value: Option<Option<Vec<String>>>) -> AppResult<Option<Option<String>>> {
+    value
+        .map(|value| {
+            value
+                .map(|codes| {
+                    if codes.len() > 50 {
+                        return Err(AppError::UnprocessableEntity(
+                            "Too many source languages".into(),
+                        ));
+                    }
+                    for code in &codes {
+                        crate::localization::validate_language(code)?;
+                    }
+                    Ok(serde_json::json!(sources::language_codes(&codes)).to_string())
+                })
+                .transpose()
+        })
+        .transpose()
 }

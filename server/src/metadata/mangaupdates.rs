@@ -12,6 +12,7 @@ pub const DEFAULT_BASE: &str = "https://api.mangaupdates.com/v1";
 #[derive(Clone, Debug, PartialEq)]
 pub struct MuSeries {
     pub series_id: u64,
+    pub rating: Option<super::values::Rating>,
     pub title: String,
     pub description: Option<String>,
     pub cover_url: Option<String>,
@@ -188,6 +189,17 @@ pub(crate) fn map_series(rec: &Value) -> MuSeries {
         .unwrap_or_default();
 
     MuSeries {
+        rating: rec["bayesian_rating"]
+            .as_f64()
+            .filter(|score| *score > 0.0)
+            .and_then(|score| {
+                super::values::Rating::new(
+                    "mangaupdates",
+                    score,
+                    10.0,
+                    rec["rating_votes"].as_u64(),
+                )
+            }),
         series_id,
         title,
         description,

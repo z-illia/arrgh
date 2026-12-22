@@ -82,6 +82,7 @@ pub async fn run() -> anyhow::Result<()> {
         state.http.clone(),
         state.config.plugin_host_url.clone(),
     ));
+    tokio::spawn(metadata::refresh_loop(state.clone()));
     tokio::spawn(backup_scheduler::run_loop(state.db.clone()));
     tokio::spawn(update_checker::run_loop(
         state.db.clone(),

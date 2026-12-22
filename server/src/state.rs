@@ -72,6 +72,10 @@ pub struct AppState {
     pub config: Arc<Config>,
     pub update: Arc<UpdateCache>,
     pub trending: Arc<TrendingCache>,
+    pub add_title: Arc<tokio::sync::Mutex<()>>,
+    pub enrich_metadata: Arc<tokio::sync::Mutex<()>>,
+    pub match_metadata: Arc<tokio::sync::Mutex<()>>,
+    pub metadata_requests: Arc<tokio::sync::Semaphore>,
     pub page_cache: Arc<PageCache>,
     pub logs: Arc<LogBuffer>,
     // SqlitePool is internally Arc-backed — cheap to clone as-is.
@@ -87,6 +91,10 @@ impl AppState {
             config: Arc::new(config),
             update: Arc::new(UpdateCache::default()),
             trending: Arc::new(TrendingCache::default()),
+            add_title: Arc::default(),
+            enrich_metadata: Arc::default(),
+            match_metadata: Arc::default(),
+            metadata_requests: Arc::new(tokio::sync::Semaphore::new(1)),
             page_cache: Arc::new(PageCache::default()),
             logs,
             db,
@@ -142,6 +150,7 @@ impl UpdateCache {
 /// entries kept (not evicted) so a failed refetch can still serve something.
 #[derive(Default)]
 pub struct TrendingCache {
+    pub refresh: Arc<tokio::sync::Mutex<()>>,
     inner: RwLock<HashMap<String, (Instant, Vec<crate::discover::DiscoverResult>)>>,
 }
 
@@ -158,11 +167,40 @@ impl TrendingCache {
         self.inner.read().unwrap().get(lane).map(|(_, r)| r.clone())
     }
 
-    pub fn set(&self, lane: &str, results: Vec<crate::discover::DiscoverResult>) {
+    pub fn set(&self, lane: &str, results: Vec<crate::discover::DiscoverResult>) -> Instant {
+        let fetched_at = Instant::now();
         self.inner
             .write()
             .unwrap()
-            .insert(lane.to_string(), (Instant::now(), results));
+            .insert(lane.to_string(), (fetched_at, results));
+        fetched_at
+    }
+
+    pub fn update(
+        &self,
+        lane: &str,
+        generation: Instant,
+        items: &[crate::discover::DiscoverResult],
+    ) -> bool {
+        let mut lanes = self.inner.write().unwrap();
+        let Some((fetched_at, cached)) = lanes.get_mut(lane) else {
+            return false;
+        };
+        if *fetched_at != generation || fetched_at.elapsed() >= TRENDING_TTL {
+            return false;
+        }
+        cached.clone_from_slice(items);
+        true
+    }
+
+    pub fn find(&self, source: &str, external_id: &str) -> Option<crate::discover::DiscoverResult> {
+        self.inner
+            .read()
+            .unwrap()
+            .values()
+            .flat_map(|(_, results)| results)
+            .find(|result| result.source == source && result.mangaupdates_id == external_id)
+            .cloned()
     }
 
     /// Backdates an existing entry past the TTL without discarding it — port

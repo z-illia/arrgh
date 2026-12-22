@@ -30,7 +30,10 @@
     {/if}
   </div>
   <div class="min-w-0 flex-1">
-    <p class="text-sm font-semibold truncate">{manga.display_title ?? manga.title}</p>
+    <p class="text-sm font-semibold line-clamp-2">{manga.display_title ?? manga.title}</p>
+    {#if manga.ratings?.[0]}
+      <p class="text-xs text-muted-foreground mt-1">{manga.ratings[0].normalized.toFixed(1)}/10 · {manga.ratings[0].source}</p>
+    {/if}
     {#if manga.original_title && manga.original_title !== (manga.display_title ?? manga.title)}
       <p class="text-[11px] text-muted-foreground truncate">{manga.original_title}</p>
     {/if}

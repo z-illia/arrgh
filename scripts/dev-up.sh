@@ -45,6 +45,9 @@ start() {
 
 start bash -c "cd server && JwtSecret=dev-secret PluginIndexUrl=\"\${PluginIndexUrl:-file://../plugin-index/index.json}\" cargo run"
 start bash -c "cd web-svelte && npm run dev"
+if [ -f plugin-host/community-bundles/comx.js ]; then
+  export LANGUAGES="${LANGUAGES:-en,ru,uk}"
+fi
 start bash -c "cd plugin-host && CLOAKBROWSER_WS_URL=http://localhost:${CLOAKBROWSER_PORT} npm start"
 
 cleanup() {

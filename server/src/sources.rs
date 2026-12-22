@@ -9,6 +9,9 @@ use time::OffsetDateTime;
 #[derive(FromRow, Clone)]
 pub struct SourceRow {
     pub id: String,
+    pub source_key: Option<String>,
+    pub content_languages: Option<String>,
+    pub metadata_languages: Option<String>,
     pub name: String,
     pub base_url: String,
     pub api_key: Option<String>,
@@ -20,7 +23,7 @@ pub struct SourceRow {
 
 pub async fn list_ordered_by_created_at(pool: &SqlitePool) -> sqlx::Result<Vec<SourceRow>> {
     sqlx::query_as(
-        "SELECT id, name, base_url, api_key, content_types, enabled, is_community, priority FROM external_sources ORDER BY created_at",
+        "SELECT id, name, base_url, api_key, content_types, enabled, is_community, priority, source_key, content_languages, metadata_languages FROM external_sources ORDER BY created_at",
     )
     .fetch_all(pool)
     .await
@@ -59,7 +62,7 @@ pub async fn matching_for_content_type(
 
 pub async fn find_by_id(pool: &SqlitePool, id: &str) -> sqlx::Result<Option<SourceRow>> {
     sqlx::query_as(
-        "SELECT id, name, base_url, api_key, content_types, enabled, is_community, priority FROM external_sources WHERE id = ?",
+        "SELECT id, name, base_url, api_key, content_types, enabled, is_community, priority, source_key, content_languages, metadata_languages FROM external_sources WHERE id = ?",
     )
     .bind(id)
     .fetch_optional(pool)
@@ -320,5 +323,101 @@ mod tests {
             matched,
             vec!["manga18fx".to_string(), "mangadex".to_string()]
         );
+    }
+}
+
+#[derive(Default, serde::Deserialize)]
+pub struct ManifestLanguages {
+    pub id: String,
+    #[serde(default)]
+    pub content_languages: Vec<String>,
+    #[serde(default)]
+    pub metadata_languages: Vec<String>,
+}
+
+pub async fn manifest_languages(http: &reqwest::Client, host: &str) -> Vec<ManifestLanguages> {
+    async {
+        http.get(format!("{}/plugins", host.trim_end_matches('/')))
+            .timeout(std::time::Duration::from_secs(3))
+            .send()
+            .await?
+            .error_for_status()?
+            .json()
+            .await
+    }
+    .await
+    .unwrap_or_default()
+}
+
+pub fn language_codes(codes: &[String]) -> Vec<String> {
+    let mut result = Vec::new();
+    for code in codes
+        .iter()
+        .filter_map(|code| crate::localization::language(code))
+    {
+        if !result.contains(&code) {
+            result.push(code);
+        }
+    }
+    result
+}
+
+pub async fn configured_languages(
+    pool: &SqlitePool,
+    source: &str,
+    metadata: bool,
+) -> sqlx::Result<Option<Vec<String>>> {
+    let sql = if metadata {
+        "SELECT metadata_languages FROM external_sources WHERE source_key = ? LIMIT 1"
+    } else {
+        "SELECT content_languages FROM external_sources WHERE source_key = ? LIMIT 1"
+    };
+    let configured = sqlx::query_scalar::<_, Option<String>>(sql)
+        .bind(source)
+        .fetch_optional(pool)
+        .await?
+        .flatten();
+    Ok(configured.and_then(|value| serde_json::from_str(&value).ok()))
+}
+
+pub async fn metadata_language(
+    pool: &SqlitePool,
+    http: &reqwest::Client,
+    host: &str,
+    source: &str,
+) -> Option<String> {
+    let values = match configured_languages(pool, source, true)
+        .await
+        .ok()
+        .flatten()
+    {
+        Some(values) => values,
+        None => {
+            let url = format!(
+                "{}/{}/info",
+                host.trim_end_matches('/'),
+                urlencoding::encode(source)
+            );
+            let manifest = http
+                .get(url)
+                .timeout(std::time::Duration::from_secs(2))
+                .send()
+                .await
+                .ok()?
+                .error_for_status()
+                .ok()?
+                .json::<ManifestLanguages>()
+                .await
+                .ok()?;
+            manifest.metadata_languages
+        }
+    };
+    single_language(values)
+}
+
+pub fn single_language(values: Vec<String>) -> Option<String> {
+    match language_codes(&values).as_slice() {
+        [one] if !matches!(one.as_str(), "und" | "mul") => Some(one.clone()),
+        _ => None,
     }
 }

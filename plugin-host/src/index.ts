@@ -77,6 +77,9 @@ export interface PluginInfo {
   version?: string
   default_explicit: boolean
   content_types: string[]
+  /** BCP 47 language codes supported by chapters and metadata respectively. */
+  content_languages?: string[]
+  metadata_languages?: string[]
   is_community?: boolean
 }
 
@@ -373,12 +376,18 @@ export function createApp(
     }
   })
 
+  function languages(req: express.Request, defaults?: string[]) {
+    const requested = typeof req.query.languages === 'string' ? req.query.languages.split(',') : defaults ?? []
+    const valid = requested.filter(code => /^[a-z]{2,8}(?:-[a-z0-9]{1,8})*$/i.test(code) && !['mul', 'und'].includes(code))
+    return valid.length ? valid : LANGS
+  }
+
   app.get('/:plugin/manga/:id/meta', async (req, res) => {
     const p = getPlugin(req.params.plugin, res)
     if (!p) return
     if (!p.meta) return void res.status(404).json({ error: 'meta not supported' })
     try {
-      res.json(await call(req, 'meta', p.meta(decodeURIComponent(req.params.id), LANGS)))
+      res.json(await call(req, 'meta', p.meta(decodeURIComponent(req.params.id), languages(req, p.info.metadata_languages))))
     } catch (e) {
       console.error(`[${req.params.plugin}] meta error:`, e)
       res.status(errorStatus(e)).json({ error: String(e) })
@@ -389,7 +398,7 @@ export function createApp(
     const p = getPlugin(req.params.plugin, res)
     if (!p) return
     try {
-      res.json(await call(req, 'chapters', p.chapters(decodeURIComponent(req.params.id), LANGS)))
+      res.json(await call(req, 'chapters', p.chapters(decodeURIComponent(req.params.id), languages(req, p.info.content_languages))))
     } catch (e) {
       console.error(`[${req.params.plugin}] chapters error:`, e)
       res.status(errorStatus(e)).json({ error: String(e) })

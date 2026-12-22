@@ -5,6 +5,7 @@
 
 use serde_json::Value;
 
+use super::values::{self, Description, Payload, Rating};
 use crate::localization::ImportedTitle;
 
 pub const DEFAULT_BASE: &str = "https://api.mangadex.org";
@@ -13,6 +14,7 @@ pub const DEFAULT_BASE: &str = "https://api.mangadex.org";
 pub struct MangaDexSeries {
     pub localized_titles: Vec<ImportedTitle>,
     pub source_id: String,
+    pub descriptions: Vec<Description>,
     pub title: String,
     pub description: Option<String>,
     pub cover_url: Option<String>,
@@ -40,11 +42,11 @@ pub async fn search(
     Ok(parse_response(&json))
 }
 
-pub async fn localized_titles(
+pub async fn detail(
     http: &reqwest::Client,
     base: &str,
     id: &str,
-) -> anyhow::Result<(Vec<ImportedTitle>, Option<String>)> {
+) -> anyhow::Result<(Payload, Option<String>)> {
     let url = format!(
         "{}/manga/{}",
         base.trim_end_matches('/'),
@@ -67,9 +69,39 @@ pub async fn localized_titles(
         .as_str()
         .filter(|id| id.parse::<u64>().is_ok());
     Ok((
-        map_localized_titles(attributes),
+        Payload {
+            titles: map_localized_titles(attributes),
+            descriptions: values::descriptions(&attributes["description"]),
+            rating: statistics(http, base, id).await.ok().flatten(),
+        },
         anilist_id.map(str::to_owned),
     ))
+}
+
+async fn statistics(
+    http: &reqwest::Client,
+    base: &str,
+    id: &str,
+) -> anyhow::Result<Option<Rating>> {
+    let json = http
+        .get(format!(
+            "{}/statistics/manga/{}",
+            base.trim_end_matches('/'),
+            urlencoding::encode(id)
+        ))
+        .timeout(std::time::Duration::from_secs(15))
+        .send()
+        .await?
+        .error_for_status()?
+        .json::<Value>()
+        .await?;
+    let rating = &json["statistics"][id]["rating"];
+    let votes = rating["distribution"]
+        .as_object()
+        .map(|scores| scores.values().filter_map(Value::as_u64).sum());
+    Ok(rating["average"]
+        .as_f64()
+        .and_then(|score| Rating::new("mangadex", score, 10.0, votes)))
 }
 
 fn map_localized_titles(attributes: &Value) -> Vec<ImportedTitle> {
@@ -152,6 +184,7 @@ pub(crate) fn map_entry(item: &Value) -> Option<MangaDexSeries> {
 
     Some(MangaDexSeries {
         localized_titles: map_localized_titles(attrs),
+        descriptions: values::descriptions(&attrs["description"]),
         source_id: id,
         title,
         description,

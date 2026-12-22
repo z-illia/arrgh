@@ -1,4 +1,12 @@
 {
+  "sources.languages": "Мови джерела",
+  "sources.contentLanguages": "Мови розділів",
+  "sources.metadataLanguages": "Мови метаданих",
+  "sources.detectLanguages": "З маніфесту",
+  "sources.languagesHint": "Введіть коди мов через кому. Для невизначеної мови залиште поле порожнім і вимкніть визначення з маніфесту.",
+  "metadata.ratings": "Оцінки джерел",
+  "metadata.ratingPriority": "Пріоритет джерел оцінок",
+  "metadata.votes": "Голосів: {count}",
   "nav.home": "Головна",
   "nav.library": "Бібліотека",
   "nav.discover": "Пошук",

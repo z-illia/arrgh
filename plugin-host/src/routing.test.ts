@@ -538,3 +538,22 @@ describe('plugin call timeout (GH #159)', () => {
     expect(res.body.error).toMatch(/timed out after 50ms/)
   }, 2000)
 })
+
+it('passes chapter and metadata languages independently, with an optional override', async () => {
+  const plugin = makePlugin({
+    info: {
+      id: 'multilingual', name: 'Multilingual', default_explicit: false, content_types: ['manga'],
+      content_languages: ['uk', 'pl'], metadata_languages: ['en'],
+    },
+    meta: vi.fn().mockResolvedValue({ title: 'Title', title_language: 'en' }),
+  })
+  const app = createApp(new Map([['multilingual', plugin]]))
+  const manifest = await request(app).get('/multilingual/info')
+  expect(manifest.body).toMatchObject({ content_languages: ['uk', 'pl'], metadata_languages: ['en'] })
+  expect((await request(app).get('/multilingual/manga/1/meta')).status).toBe(200)
+  expect(plugin.meta).toHaveBeenCalledWith('1', ['en'])
+  expect((await request(app).get('/multilingual/manga/1/chapters')).status).toBe(200)
+  expect(plugin.chapters).toHaveBeenCalledWith('1', ['uk', 'pl'])
+  expect((await request(app).get('/multilingual/manga/1/meta?languages=ja,en')).status).toBe(200)
+  expect(plugin.meta).toHaveBeenLastCalledWith('1', ['ja', 'en'])
+})

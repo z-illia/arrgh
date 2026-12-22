@@ -53,6 +53,8 @@ pub(crate) struct TitleDto {
     localized_titles: Vec<LocalizedTitle>,
     display_title_selection: DisplayTitleSelection,
     description: Option<String>,
+    ratings: Vec<crate::metadata::values::Rating>,
+    source_metadata: Vec<crate::metadata::values::Record>,
     cover_url: Option<String>,
     status: String,
     is_local: bool,
@@ -87,6 +89,8 @@ impl From<titles::TitleListItem> for TitleDto {
             localized_titles: Vec::new(),
             display_title_selection: DisplayTitleSelection::Auto,
             description: t.description,
+            ratings: Vec::new(),
+            source_metadata: Vec::new(),
             cover_url: t.cover_url,
             status: t.status,
             is_local: t.is_local,
@@ -115,11 +119,18 @@ impl TitleDto {
     pub(crate) fn localize(&mut self, names: TitleNames, preferences: &Preferences) {
         self.display_title = names.display(&self.title, preferences).to_owned();
         self.original_title = names.original().map(str::to_owned);
-        self.display_title_selection = match names.selection {
-            Some(Some(alias_id)) => DisplayTitleSelection::Alias { alias_id },
+        self.display_title_selection = match &names.selection {
+            Some(Some(alias_id)) => DisplayTitleSelection::Alias {
+                alias_id: alias_id.clone(),
+            },
             Some(None) => DisplayTitleSelection::Canonical,
             None => DisplayTitleSelection::Auto,
         };
+        if let Some(description) = names.description(preferences) {
+            self.description = Some(description.to_owned());
+        }
+        self.ratings = names.ratings(preferences);
+        self.source_metadata = names.metadata;
         self.localized_titles = names.aliases;
     }
 }
@@ -495,12 +506,28 @@ async fn refresh_metadata(
         return Err(AppError::NotFound);
     }
 
+    let updated =
+        sqlx::query("UPDATE titles SET sync_status = ? WHERE id = ? AND sync_status <> ?")
+            .bind(titles::SYNC_SYNCING)
+            .bind(&id)
+            .bind(titles::SYNC_SYNCING)
+            .execute(&state.db)
+            .await?
+            .rows_affected();
+    if updated == 0 {
+        return Ok(StatusCode::ACCEPTED);
+    }
+
     titles::clear_sync_warnings(&state.db, &id).await?;
     titles::clear_sync_log(&state.db, &id).await?;
-
-    titles::update_sync_status(&state.db, &id, titles::SYNC_SYNCING).await?;
-
     tokio::spawn(async move {
+        let _ = sqlx::query(
+            "UPDATE title_source_metadata SET checked_at = NULL
+             WHERE title_id = ? AND checked_at <= datetime('now', '-1 minute')",
+        )
+        .bind(&id)
+        .execute(&state.db)
+        .await;
         let mut seen = Default::default();
         crate::metadata::enrich_titles(&state, &id, &mut seen).await;
         if let Some(t) = titles::fetch_title(&state.db, &id, "").await.ok().flatten() {
@@ -514,6 +541,9 @@ async fn refresh_metadata(
                 t.is_explicit,
             )
             .await;
+            if let Err(error) = crate::api::discover::enrich_library_matches(&state, &id).await {
+                tracing::warn!(title_id = %id, %error, "Could not match metadata providers");
+            }
             crate::metadata::enrich_titles(&state, &id, &mut seen).await;
         }
         let _ = titles::update_sync_status(&state.db, &id, titles::SYNC_READY).await;

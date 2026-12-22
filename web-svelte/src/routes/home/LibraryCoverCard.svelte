@@ -29,12 +29,18 @@
     {/if}
   </div>
   <div class="mt-2 px-0.5">
-    <p class="text-sm font-semibold line-clamp-1">{manga.display_title ?? manga.title}</p>
+    <p class="text-sm font-semibold line-clamp-2">{manga.display_title ?? manga.title}</p>
+    {#if manga.ratings?.[0]}
+      <p class="text-xs text-muted-foreground mt-1">{manga.ratings[0].normalized.toFixed(1)}/10 · {manga.ratings[0].source}</p>
+    {/if}
     {#if manga.original_title && manga.original_title !== (manga.display_title ?? manga.title)}
       <p class="text-[11px] text-muted-foreground truncate">{manga.original_title}</p>
     {/if}
     {#if manga.is_explicit}
       <span class="inline-flex items-center px-1.5 py-px rounded text-[10px] font-bold bg-red-500/15 text-red-400 mt-0.5">18+</span>
+    {/if}
+    {#if manga.author}
+      <p class="text-xs text-muted-foreground truncate">{manga.author}</p>
     {/if}
     {#if tags}
       <p class="text-[11px] text-muted-foreground truncate mt-0.5">{tags}</p>

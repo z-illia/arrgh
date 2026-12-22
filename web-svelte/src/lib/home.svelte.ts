@@ -62,33 +62,44 @@ export class HomeStore {
       .catch(() => {})
       .finally(() => (this.isLoading = false))
 
-    api
-      .getTrendingManga()
-      .then((d) => (this.#trendingMangaData = d))
-      .catch(() => {})
-      .finally(() => (this.trendingMangaLoading = false))
-
-    api
-      .getTrendingManhwa()
-      .then((d) => (this.#trendingManhwaData = d))
-      .catch(() => {})
-      .finally(() => (this.trendingManhwaLoading = false))
-
-    api
-      .getTrendingManhua()
-      .then((d) => (this.#trendingManhuaData = d))
-      .catch(() => {})
-      .finally(() => (this.trendingManhuaLoading = false))
-
-    if (allowExplicit) {
+    const loadTrending = () => {
       api
-        .getTrendingAdultManhwa()
-        .then((d) => (this.#trendingAdultManhwaData = d))
+        .getTrendingManga()
+        .then((d) => (this.#trendingMangaData = d))
         .catch(() => {})
-        .finally(() => (this.trendingAdultManhwaLoading = false))
-    } else {
-      this.trendingAdultManhwaLoading = false
+        .finally(() => (this.trendingMangaLoading = false))
+
+      api
+        .getTrendingManhwa()
+        .then((d) => (this.#trendingManhwaData = d))
+        .catch(() => {})
+        .finally(() => (this.trendingManhwaLoading = false))
+
+      api
+        .getTrendingManhua()
+        .then((d) => (this.#trendingManhuaData = d))
+        .catch(() => {})
+        .finally(() => (this.trendingManhuaLoading = false))
+
+      if (allowExplicit) {
+        api
+          .getTrendingAdultManhwa()
+          .then((d) => (this.#trendingAdultManhwaData = d))
+          .catch(() => {})
+          .finally(() => (this.trendingAdultManhwaLoading = false))
+      } else {
+        this.trendingAdultManhwaLoading = false
+      }
     }
+    loadTrending()
+    $effect(() => {
+      const timer = setInterval(() => {
+        if (document.visibilityState !== 'visible') return
+        loadTrending()
+        api.listTitles(1).then((data) => (this.#mangaData = data)).catch(() => {})
+      }, 15_000)
+      return () => clearInterval(timer)
+    })
 
     api.getNewReleases().then((d) => (this.newReleases = d)).catch(() => {})
     $effect(() => {

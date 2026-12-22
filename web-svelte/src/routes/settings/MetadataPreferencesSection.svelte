@@ -8,6 +8,8 @@
 
   let preferred = $state('')
   let priority = $state('')
+  let ratings = $state('')
+  let ratingsChanged = $state(false)
   let loading = $state(true)
   let loaded = $state(false)
   let saving = $state(false)
@@ -17,6 +19,7 @@
   function apply(preferences: MetadataPreferences) {
     preferred = preferences.preferred_metadata_language ?? ''
     priority = preferences.metadata_language_priority.join(', ')
+    ratings = preferences.rating_source_priority?.join(', ') ?? ''
   }
 
   onMount(() => {
@@ -37,6 +40,7 @@
       apply(await api.saveMetadataPreferences({
         preferred_metadata_language: preferred.trim() || null,
         metadata_language_priority: priority.split(',').map((code) => code.trim()).filter(Boolean),
+        ...(ratings.trim() || ratingsChanged ? { rating_source_priority: ratings.split(',').map((source) => source.trim()).filter(Boolean) } : {}),
       }))
       saved = true
     } catch (e) {
@@ -66,6 +70,11 @@
         <input bind:value={priority} placeholder="uk, ru, en, ja" required disabled={saving}
           class="bg-muted rounded-md p-2" />
         <span class="text-xs text-muted-foreground">{t("metadata.tip")}</span>
+      </label>
+      <label class="grid gap-1 text-sm">
+        {t("metadata.ratingPriority")}
+        <input bind:value={ratings} oninput={() => (ratingsChanged = true)} placeholder="anilist, mangaupdates, mangadex" disabled={saving}
+          class="bg-muted rounded-md p-2" />
       </label>
       <Button type="submit" disabled={saving}>{saving ? t("common.saving") : t("metadata.save")}</Button>
       {#if saved}<span role="status" class="ml-2 text-sm text-muted-foreground">{t("common.saved")}</span>{/if}

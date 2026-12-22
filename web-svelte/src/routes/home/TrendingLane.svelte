@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { t } from "../../lib/i18n.svelte"
   import type { SearchResult } from '../../lib/api'
   import TrendingCard from './TrendingCard.svelte'
 
@@ -15,10 +14,9 @@
     onSelect: (r: SearchResult) => void
   } = $props()
 
-  const BADGES = $derived([t('home.hot'), t('home.top'), t('home.newBadge'), '🔥', '📈', '⭐', '💥', '🎯'])
 </script>
 
-{#if loading || items.length >= 2}
+{#if loading || items.length > 0}
   <section class="mt-8 px-6 space-y-4">
     <h2 class="text-xl font-bold">{heading}</h2>
     <div class="flex gap-4 overflow-x-auto pb-2 -mx-6 px-6 [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none]">
@@ -30,8 +28,8 @@
           </div>
         {/each}
       {:else}
-        {#each items as r, i (r.mangaupdates_id)}
-          <TrendingCard result={r} badge={BADGES[i] ?? '•'} onClick={() => onSelect(r)} />
+        {#each items as r (r.mangaupdates_id)}
+          <TrendingCard result={r} onClick={() => onSelect(r)} />
         {/each}
       {/if}
     </div>

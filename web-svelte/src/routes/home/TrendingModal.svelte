@@ -60,7 +60,7 @@
       {/if}
       <div class="absolute inset-0 bg-gradient-to-t from-card via-card/30 to-transparent"></div>
       <div class="absolute bottom-0 left-0 right-0 px-5 pb-4">
-        <h2 class="text-xl font-extrabold leading-tight text-white drop-shadow">{result.title}</h2>
+        <h2 class="text-xl font-extrabold leading-tight text-white drop-shadow">{result.display_title ?? result.title}</h2>
       </div>
     </div>
 

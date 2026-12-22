@@ -1,4 +1,12 @@
 {
+  "sources.languages": "Source languages",
+  "sources.contentLanguages": "Chapter languages",
+  "sources.metadataLanguages": "Metadata languages",
+  "sources.detectLanguages": "Use plugin manifest",
+  "sources.languagesHint": "Enter comma-separated language codes. For unknown languages, clear the field and turn off manifest detection.",
+  "metadata.ratings": "Provider ratings",
+  "metadata.ratingPriority": "Rating source priority",
+  "metadata.votes": "Votes: {count}",
   "nav.home": "Home",
   "nav.library": "Library",
   "nav.discover": "Discover",

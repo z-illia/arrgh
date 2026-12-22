@@ -26,14 +26,14 @@ function makeResult(overrides: Partial<SearchResult> = {}): SearchResult {
 
 describe('TrendingCard', () => {
   it('renders skeleton pulse when cover_url is null', () => {
-    const { container } = render(TrendingCard, { result: makeResult({ cover_url: null }), badge: 'HOT', onClick: () => {} })
+    const { container } = render(TrendingCard, { result: makeResult({ cover_url: null }), onClick: () => {} })
     expect(container.querySelector('.animate-pulse')).toBeTruthy()
     expect(screen.queryByRole('img')).toBeNull()
   })
 
   it('renders img when cover_url is set', () => {
     const { container } = render(TrendingCard, {
-      result: makeResult({ cover_url: 'https://cdn.example.com/cover.jpg' }), badge: 'TOP', onClick: () => {},
+      result: makeResult({ cover_url: 'https://cdn.example.com/cover.jpg' }), onClick: () => {},
     })
     const img = container.querySelector('img')
     expect(img).toBeTruthy()
@@ -42,7 +42,7 @@ describe('TrendingCard', () => {
 
   it('renders /api/ cover_url directly without double-proxying', () => {
     const { container } = render(TrendingCard, {
-      result: makeResult({ cover_url: '/api/media/meta-cover?key=berserk' }), badge: 'HOT', onClick: () => {},
+      result: makeResult({ cover_url: '/api/media/meta-cover?key=berserk' }), onClick: () => {},
     })
     const img = container.querySelector('img')
     expect(img).toBeTruthy()
@@ -52,7 +52,7 @@ describe('TrendingCard', () => {
 
   it('shows book emoji on img error not skeleton', async () => {
     const { container } = render(TrendingCard, {
-      result: makeResult({ cover_url: 'https://cdn.example.com/broken.jpg' }), badge: 'HOT', onClick: () => {},
+      result: makeResult({ cover_url: 'https://cdn.example.com/broken.jpg' }), onClick: () => {},
     })
     const img = container.querySelector('img')!
     img.dispatchEvent(new Event('error', { bubbles: true }))
@@ -65,23 +65,30 @@ describe('TrendingCard', () => {
   })
 
   it('shows title and author below cover', () => {
-    render(TrendingCard, { result: makeResult(), badge: 'NEW', onClick: () => {} })
+    render(TrendingCard, { result: makeResult(), onClick: () => {} })
     expect(screen.getByText('Berserk')).toBeTruthy()
     expect(screen.getByText('Miura, Kentaro')).toBeTruthy()
   })
 
-  it('shows badge', () => {
-    render(TrendingCard, { result: makeResult(), badge: 'TOP', onClick: () => {} })
-    expect(screen.getByText('TOP')).toBeTruthy()
+  it('shows the localized title and provider rating', () => {
+    render(TrendingCard, {
+      result: makeResult({
+        display_title: 'Локалізована назва',
+        rating: { source: 'anilist', value: 86, scale: 100, votes: 125, normalized: 8.6 },
+      }),
+      onClick: () => {},
+    })
+    expect(screen.getByText('Локалізована назва')).toBeInTheDocument()
+    expect(screen.getByText('8.6/10 · anilist')).toBeInTheDocument()
   })
 
   it('shows 18+ pill when is_explicit is true', () => {
-    render(TrendingCard, { result: makeResult({ is_explicit: true }), badge: 'HOT', onClick: () => {} })
+    render(TrendingCard, { result: makeResult({ is_explicit: true }), onClick: () => {} })
     expect(screen.getByText('18+')).toBeInTheDocument()
   })
 
   it('does not show 18+ pill when is_explicit is false', () => {
-    render(TrendingCard, { result: makeResult({ is_explicit: false }), badge: 'HOT', onClick: () => {} })
+    render(TrendingCard, { result: makeResult({ is_explicit: false }), onClick: () => {} })
     expect(screen.queryByText('18+')).not.toBeInTheDocument()
   })
 })

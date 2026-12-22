@@ -269,7 +269,14 @@ pub async fn sync_from_source(
         source,
         urlencoding::encode(source_id)
     );
-    let resp = http.get(&url).send().await?;
+    let mut request = http.get(&url);
+    if let Some(languages) = crate::sources::configured_languages(pool, source, false).await? {
+        request = request.query(&[("languages", languages.join(","))]);
+    }
+    let resp = request
+        .timeout(std::time::Duration::from_secs(60))
+        .send()
+        .await?;
     if !resp.status().is_success() {
         anyhow::bail!("plugin-host {source} returned {}", resp.status());
     }

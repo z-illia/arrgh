@@ -282,3 +282,52 @@ async fn delete_source_forbidden_for_member() {
     let (status, _) = send(&app, "DELETE", "/api/sources/any", Some(&token), None).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
 }
+
+#[tokio::test]
+async fn source_languages_support_manifest_override_unknown_and_reset() {
+    let (mock, _) = common::start_recording_mock(&[(
+        "GET /plugins",
+        200,
+        r#"[{"id":"fixture","content_languages":["uk","pl"],"metadata_languages":["en"]}]"#,
+    )])
+    .await;
+    let state = common::build_discover_state(&mock).await;
+    let admin = common::seed_user(&state, "admin", "admin", true).await;
+    let id = common::seed_source_with_key(&state, "Fixture", "fixture", "manga").await;
+    let token = common::token_for(&admin);
+    let app = arrgh_server::api::router(state);
+    let uri = format!("/api/sources/{id}");
+    let list = || send(&app, "GET", "/api/sources", Some(&token), None);
+    let (_, initial) = list().await;
+    assert_eq!(
+        initial[0]["manifest_content_languages"],
+        json!(["uk", "pl"])
+    );
+    assert_eq!(initial[0]["manifest_metadata_languages"], json!(["en"]));
+    assert_eq!(initial[0]["metadata_languages"], Value::Null);
+    let (status, _) = send(
+        &app,
+        "PATCH",
+        &uri,
+        Some(&token),
+        Some(json!({"content_languages":["RU","uk","ru"],"metadata_languages":[]})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (_, updated) = list().await;
+    assert_eq!(updated[0]["content_languages"], json!(["ru", "uk"]));
+    assert_eq!(updated[0]["metadata_languages"], json!([]));
+    assert_eq!(updated[0]["enabled"], true);
+    let (status, _) = send(
+        &app,
+        "PATCH",
+        &uri,
+        Some(&token),
+        Some(json!({"metadata_languages":null})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (_, reset) = list().await;
+    assert_eq!(reset[0]["metadata_languages"], Value::Null);
+    assert_eq!(reset[0]["content_languages"], json!(["ru", "uk"]));
+}
