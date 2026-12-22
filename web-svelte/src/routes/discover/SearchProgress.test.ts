@@ -1,6 +1,7 @@
 import { render, screen } from '@testing-library/svelte'
 import { describe, expect, it } from 'vitest'
 import SearchProgress from './SearchProgress.svelte'
+import type { SourceProgress } from '../../lib/discover.svelte'
 import type { SourceInfo } from '../../lib/api'
 
 const SOURCES: SourceInfo[] = [
@@ -82,7 +83,7 @@ describe('SearchProgress', () => {
 it('explains a challenge redirect and a timeout in visible text', () => {
   render(SearchProgress, {
     sources: [{ key: 'source:comx', label: 'Com-X' }, { key: 'slow', label: 'Slow source' }],
-    state: new Map([
+    state: new Map<string, SourceProgress>([
       ['source:comx', { status: 'error', issue: 'challenge_redirect' }],
       ['slow', { status: 'timeout', issue: 'timed_out' }],
     ]),

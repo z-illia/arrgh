@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { messageForCode } from '../../lib/apiErrors'
+  import { number, statusText, t } from "../../lib/i18n.svelte"
   import { Clock, LoaderCircle, Check, CircleAlert, X } from '@lucide/svelte'
   import type { QueueItem } from '../../lib/api'
   import Badge from '../../lib/components/ui/Badge.svelte'
@@ -30,24 +32,24 @@
 
   <div class="flex-1 min-w-0">
     <p class="text-sm font-medium truncate">{item.manga_title}</p>
-    <p class="text-xs text-muted-foreground">Ch. {item.chapter_num}</p>
+    <p class="text-xs text-muted-foreground">{t("common.chapterShort")} {number(item.chapter_num)}</p>
     {#if item.status === 'downloading' && item.pages_total > 0}
       <div class="mt-1.5 flex items-center gap-2">
         <div class="flex-1 h-1 bg-muted rounded-full overflow-hidden">
           <div class="h-full bg-primary transition-all duration-300" style={`width: ${pct}%`}></div>
         </div>
-        <span class="text-xs text-muted-foreground tabular-nums shrink-0">{pct}%</span>
+        <span class="text-xs text-muted-foreground tabular-nums shrink-0">{number(pct / 100, { style: 'percent' })}</span>
       </div>
     {/if}
     {#if item.error}
-      <p class="text-xs text-destructive mt-0.5 line-clamp-1">{item.error}</p>
+      <p class="text-xs text-destructive mt-0.5 line-clamp-1" title={item.error}>{messageForCode(item.error_code, 'queue.downloadFailed')}</p>
     {/if}
   </div>
 
-  <Badge variant={s.badge} class="shrink-0 capitalize">{item.status}</Badge>
+  <Badge variant={s.badge} class="shrink-0 capitalize">{statusText(item.status)}</Badge>
 
   {#if item.status !== 'downloading'}
-    <Button variant="ghost" size="icon" class="shrink-0 h-7 w-7" onclick={onRemove}>
+    <Button variant="ghost" size="icon" class="shrink-0 h-7 w-7" aria-label={t("common.remove")} onclick={onRemove}>
       <X class="w-3 h-3" />
     </Button>
   {/if}

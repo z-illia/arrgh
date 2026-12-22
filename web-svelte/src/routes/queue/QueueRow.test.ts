@@ -39,7 +39,7 @@ describe('QueueRow', () => {
 
   it('renders error text when present', () => {
     render(QueueRow, { item: makeItem({ status: 'error', error: 'Network timeout' }), onRemove: () => {} })
-    expect(screen.getByText('Network timeout')).toBeInTheDocument()
+    expect(screen.getByText('The chapter could not be downloaded.')).toBeInTheDocument()
   })
 
   describe('download progress bar', () => {

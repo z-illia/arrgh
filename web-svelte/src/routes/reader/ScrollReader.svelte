@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from "../../lib/i18n.svelte"
   import { LoaderCircle } from '@lucide/svelte'
   import { api } from '../../lib/api'
   import { cn } from '../../lib/utils'
@@ -97,8 +98,8 @@
         <div class="relative w-full">
           {#if gaveUp.has(p)}
             <div class="w-full flex flex-col items-center justify-center gap-2 bg-white/5 text-sm text-muted-foreground" style="min-height: 480px">
-              <p>Page {p + 1} failed to load.</p>
-              <button class="text-primary hover:underline" aria-label={`Retry page ${p + 1}`} onclick={() => retry(p)}>Retry</button>
+              <p>{t('reader.pageLoadError', { number: p + 1 })}</p>
+              <button class="text-primary hover:underline" aria-label={t('reader.retryPage', { number: p + 1 })} onclick={() => retry(p)}>{t("common.retry")}</button>
             </div>
           {:else if !loaded.has(p)}
             <div class="w-full flex items-center justify-center bg-white/5" style="min-height: 480px">
@@ -108,7 +109,7 @@
           <img
             data-page={p}
             src={retries[p] ? `${api.pageUrl(chapterId, p)}?retry=${retries[p]}` : api.pageUrl(chapterId, p)}
-            alt={`Page ${p + 1}`}
+            alt={t('common.pageNumber', { number: p + 1 })}
             class={cn('w-full block select-none', !loaded.has(p) && 'h-0 overflow-hidden')}
             onload={() => (loaded = new Set(loaded).add(p))}
             onerror={() => onPageError(p)}

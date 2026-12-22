@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { date, number, t } from "../../lib/i18n.svelte"
   import { LoaderCircle, Check, Trash2, RotateCcw, Upload } from '@lucide/svelte'
   import type { AppSettings } from '../../lib/types'
   import { BackupsStore } from '../../lib/backups.svelte'
@@ -32,8 +33,8 @@
   let fileInput: HTMLInputElement | undefined = $state()
 
   function formatSize(bytes: number): string {
-    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`
-    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+    if (bytes < 1024 * 1024) return number(bytes / 1024, { style: 'unit', unit: 'kilobyte', maximumFractionDigits: 0 })
+    return number(bytes / (1024 * 1024), { style: 'unit', unit: 'megabyte', maximumFractionDigits: 1 })
   }
 
   function handleFileChange(e: Event) {
@@ -44,16 +45,16 @@
 
 <section class="space-y-5">
   <h2 class="text-xs font-semibold uppercase tracking-widest text-muted-foreground">
-    Backup destination
+    {t("backup.destination")}
   </h2>
   <div class="space-y-1.5">
-    <p class="text-sm font-medium">Backup directory</p>
+    <p class="text-sm font-medium">{t("backup.directory")}</p>
     <p class="text-xs text-muted-foreground">
-      Point this at durable storage (e.g. a NAS mount). Empty = backups off.
+      {t("backup.directoryHelp")}
     </p>
     <Input bind:value={backupDir} placeholder="/data/backups" class="max-w-xs font-mono text-xs" />
   </div>
-  <SettingRow label="Backup interval (hours)" hint="How often an automatic backup runs">
+  <SettingRow label={t("backup.interval")} hint={t("backup.intervalHelp")}>
     <NumberStepper value={intervalHours} min={1} max={168} onChange={(v) => (intervalHours = v)} />
   </SettingRow>
   <Button onclick={handleSave} disabled={saving} class="gap-1.5">
@@ -62,11 +63,11 @@
     {:else if saved}
       <Check class="w-3.5 h-3.5" />
     {/if}
-    {saved ? 'Saved' : 'Save'}
+    {saved ? t("common.saved") : t("common.save")}
   </Button>
 
   <h2 class="text-xs font-semibold uppercase tracking-widest text-muted-foreground pt-4">
-    Backups
+    {t("settings.backups")}
   </h2>
 
   {#if store.error}
@@ -76,14 +77,14 @@
     <p class="text-sm text-destructive">{store.restoreError}</p>
   {/if}
 
-  <div class="flex gap-2">
+  <div class="flex flex-wrap gap-2">
     <Button onclick={() => store.backupNow()} disabled={store.backingUp} class="gap-1.5">
       {#if store.backingUp}<LoaderCircle class="w-3.5 h-3.5 animate-spin" />{/if}
-      Backup now
+      {t("backup.now")}
     </Button>
     <Button variant="outline" onclick={() => fileInput?.click()} disabled={store.restoring} class="gap-1.5">
       <Upload class="w-3.5 h-3.5" />
-      Restore from file
+      {t("backup.fromFile")}
     </Button>
     <input bind:this={fileInput} type="file" accept=".db" class="hidden" onchange={handleFileChange} />
   </div>
@@ -91,26 +92,26 @@
   {#if store.loading}
     <LoaderCircle class="w-4 h-4 animate-spin text-muted-foreground" />
   {:else if store.backups.length === 0}
-    <p class="text-sm text-muted-foreground">No backups yet.</p>
+    <p class="text-sm text-muted-foreground">{t("backup.empty")}</p>
   {:else}
     <div class="space-y-1.5">
       {#each store.backups as b (b.filename)}
         <div class="flex items-center gap-2 px-3 py-2 rounded-lg bg-muted/50">
           <div class="flex-1 min-w-0">
             <p class="text-sm font-mono truncate">{b.filename}</p>
-            <p class="text-xs text-muted-foreground">{b.created_at} · {formatSize(b.size_bytes)}</p>
+            <p class="text-xs text-muted-foreground">{date(b.created_at, { dateStyle: 'medium', timeStyle: 'short' })} · {formatSize(b.size_bytes)}</p>
           </div>
 
           {#if confirmingRestore === b.filename}
-            <p class="text-xs text-destructive mr-2">Restarts the app — sure?</p>
-            <Button size="sm" variant="outline" onclick={() => (confirmingRestore = null)}>Cancel</Button>
+            <p class="text-xs text-destructive mr-2">{t("backup.confirmRestart")}</p>
+            <Button size="sm" variant="outline" onclick={() => (confirmingRestore = null)}>{t("common.cancel")}</Button>
             <Button size="sm" onclick={() => { store.restore(b.filename); confirmingRestore = null }} disabled={store.restoring}>
-              Confirm
+              {t("common.confirm")}
             </Button>
           {:else}
             <button
               type="button"
-              title="Restore this backup"
+              title={t("backup.restoreOne")}
               onclick={() => (confirmingRestore = b.filename)}
               class="w-6 h-6 flex items-center justify-center rounded-md text-muted-foreground hover:text-foreground hover:bg-accent transition-colors"
             >
@@ -118,7 +119,7 @@
             </button>
             <button
               type="button"
-              title="Delete backup"
+              title={t("backup.delete")}
               onclick={() => store.deleteBackup(b.filename)}
               class="w-6 h-6 flex items-center justify-center rounded-md text-muted-foreground hover:text-destructive hover:bg-destructive/10 transition-colors"
             >

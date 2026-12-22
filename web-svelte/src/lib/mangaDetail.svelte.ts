@@ -1,3 +1,4 @@
+import { errorText } from './apiErrors'
 import { api, type QueueItem } from './api'
 import type { Chapter, DisplayTitleSelection, ReadProgress, SyncLogEntry, Title } from './types'
 import { router } from './router.svelte'
@@ -280,7 +281,7 @@ export class MangaDetailStore {
       if (this.#id === id) this.manga = title
     } catch (error) {
       if (this.#id === id) {
-        this.localizationError = error instanceof Error ? error.message : 'Failed to save title settings.'
+        this.localizationError = errorText(error, 'alias.saveFailed')
       }
     } finally {
       this.aliasPending = false

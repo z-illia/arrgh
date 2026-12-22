@@ -1,3 +1,5 @@
+import { ApiError } from './apiErrors'
+import { i18n } from './i18n.svelte'
 import type { AppSettings, Chapter, Title, PaginatedTitle, ReadProgress, SyncLogEntry, DisplayTitleSelection, MetadataPreferences } from './types'
 
 export interface SearchResult {
@@ -30,6 +32,7 @@ export interface QueueItem {
   chapter_num: number
   status: 'pending' | 'downloading' | 'done' | 'error' | 'cancelled'
   error: string | null
+  error_code?: string | null
   pages_downloaded: number
   pages_total: number
   created_at: string
@@ -69,6 +72,7 @@ export interface AuthResponse {
   user_id: string
   role: string
   allow_explicit: boolean
+  interface_language?: 'en' | 'uk' | null
 }
 
 export interface MeResponse {
@@ -76,6 +80,7 @@ export interface MeResponse {
   username: string
   role: string
   allow_explicit: boolean
+  interface_language?: 'en' | 'uk' | null
 }
 
 export interface UserListItem {
@@ -139,6 +144,7 @@ export interface PluginStatus {
   catalog_version: string | null
   update_available: boolean
   blocked_reason: string | null
+  blocked_reason_code?: string | null
 }
 
 export interface PluginStatusList {
@@ -202,6 +208,12 @@ function handle401(status: number) {
   }
 }
 
+async function responseError(res: Response): Promise<ApiError> {
+  const body = await res.json().catch(() => null)
+  return new ApiError(res.status, typeof body?.code === 'string' ? body.code : undefined,
+    typeof body?.error === 'string' ? body.error : res.statusText)
+}
+
 async function get<T>(path: string, params?: Record<string, string>): Promise<T> {
   const url = new URL(base() + path, window.location.href)
   if (params) {
@@ -209,7 +221,7 @@ async function get<T>(path: string, params?: Record<string, string>): Promise<T>
   }
   const res = await fetch(url, { headers: authHeaders() })
   handle401(res.status)
-  if (!res.ok) throw new Error(`${res.status} ${res.statusText}`)
+  if (!res.ok) throw await responseError(res)
   return res.json() as Promise<T>
 }
 
@@ -221,9 +233,7 @@ async function post<T>(path: string, body?: unknown): Promise<T> {
   })
   handle401(res.status)
   if (!res.ok) {
-    // Keep the status first (callers match on it); append the server's reason when it gave one.
-    const reason = await res.json().then((b) => b?.error, () => undefined)
-    throw new Error(`${res.status} ${reason || res.statusText}`)
+    throw await responseError(res)
   }
   if (res.status === 204 || res.status === 202 || res.status === 201) return undefined as T
   return res.json() as Promise<T>
@@ -237,8 +247,7 @@ async function put<T>(path: string, body: unknown): Promise<T> {
   })
   handle401(res.status)
   if (!res.ok) {
-    const reason = await res.json().then((body) => body?.error, () => undefined)
-    throw new Error(`${res.status} ${reason || res.statusText}`)
+    throw await responseError(res)
   }
   if (res.status === 204) return undefined as T
   return res.json() as Promise<T>
@@ -247,7 +256,9 @@ async function put<T>(path: string, body: unknown): Promise<T> {
 async function del(path: string, params?: Record<string, string>): Promise<void> {
   const url = new URL(base() + path, window.location.href)
   if (params) Object.entries(params).forEach(([k, v]) => url.searchParams.set(k, v))
-  await fetch(url, { method: 'DELETE', headers: authHeaders() })
+  const res = await fetch(url, { method: 'DELETE', headers: authHeaders() })
+  handle401(res.status)
+  if (!res.ok) throw await responseError(res)
 }
 
 async function patch<T>(path: string, body: unknown): Promise<T> {
@@ -257,7 +268,7 @@ async function patch<T>(path: string, body: unknown): Promise<T> {
     body: JSON.stringify(body),
   })
   handle401(res.status)
-  if (!res.ok) throw new Error(`${res.status} ${res.statusText}`)
+  if (!res.ok) throw await responseError(res)
   if (res.status === 204) return undefined as T
   return res.json() as Promise<T>
 }
@@ -301,7 +312,7 @@ async function searchMangaStream(
   url.searchParams.set('source', source)
   const res = await fetch(url, { headers: authHeaders(), signal })
   handle401(res.status)
-  if (!res.ok || !res.body) throw new Error(`${res.status} ${res.statusText}`)
+  if (!res.ok || !res.body) throw await responseError(res)
   const reader = res.body.getReader()
   const decoder = new TextDecoder()
   let rest = ''
@@ -318,10 +329,12 @@ export const api = {
   // Auth
   authStatus: () => get<AuthStatus>('/api/auth/status'),
   register: (username: string, password: string) =>
-    post<AuthResponse>('/api/auth/register', { username, password }),
+    post<AuthResponse>('/api/auth/register', { username, password, interface_language: i18n.locale }),
   login: (username: string, password: string) =>
     post<AuthResponse>('/api/auth/login', { username, password }),
   me: () => get<MeResponse>('/api/auth/me'),
+  setInterfaceLanguage: (interface_language: 'en' | 'uk') =>
+    patch<MeResponse>('/api/auth/me', { interface_language }),
   changePassword: (password: string) => patch<void>('/api/auth/me', { password }),
 
   // Users (admin only)
@@ -347,8 +360,7 @@ export const api = {
     })
     handle401(res.status)
     if (!res.ok) {
-      const reason = await res.json().then((b) => b?.error, () => undefined)
-      throw new Error(`${res.status} ${reason || res.statusText}`)
+      throw await responseError(res)
     }
   },
 

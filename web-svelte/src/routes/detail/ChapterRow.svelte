@@ -1,11 +1,12 @@
 <script lang="ts">
+  import { date, number, plural, t } from "../../lib/i18n.svelte"
   import { Download, HardDrive, CheckCircle2, BookOpen, Clock, LoaderCircle, AlertCircle, X } from '@lucide/svelte'
   import type { QueueItem } from '../../lib/api'
   import type { Chapter, ReadProgress } from '../../lib/types'
   import { cn } from '../../lib/utils'
 
   function formatDate(iso: string) {
-    return new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
+    return date(iso, { month: 'short', day: 'numeric', year: 'numeric' })
   }
 
   let {
@@ -54,16 +55,16 @@
       isDownloaded ? 'bg-primary/20 text-primary' : 'bg-muted text-muted-foreground',
     )}
   >
-    {chapter.number}
+    {number(chapter.number)}
   </span>
 
   <div class="flex-1 min-w-0">
-    <p class="text-sm font-medium truncate">{chapter.title ?? `Chapter ${chapter.number}`}</p>
+    <p class="text-sm font-medium truncate">{chapter.title ?? t('common.chapterNumber', { number: chapter.number })}</p>
     <div class="flex items-center gap-1.5 text-[11px] text-muted-foreground mt-0.5">
       <span>{formatDate(chapter.created_at)}</span>
       {#if chapter.page_count > 0}
         <span class="opacity-40">•</span>
-        <span>{chapter.page_count} pages</span>
+        <span>{plural('detail.pages', chapter.page_count)}</span>
       {/if}
       {#if isStarted}
         <span class="opacity-40">•</span>
@@ -71,7 +72,7 @@
       {/if}
       {#if isWaiting}
         <span class="opacity-40">•</span>
-        <span class="text-primary">Opening when ready…</span>
+        <span class="text-primary">{t("detail.openWhenReady")}</span>
       {/if}
     </div>
     {#if isStarted}
@@ -99,7 +100,7 @@
       <CheckCircle2 class="w-3.5 h-3.5 text-muted-foreground mr-0.5" />
     {/if}
     {#if isDownloaded}
-      <button class="w-7 h-7 flex items-center justify-center rounded-md hover:bg-accent transition-colors" onclick={onOpen} title="Read">
+      <button class="w-7 h-7 flex items-center justify-center rounded-md hover:bg-accent transition-colors" onclick={onOpen} title={t("common.read")}>
         <BookOpen class="w-3.5 h-3.5 text-primary" />
       </button>
     {:else if isActive || isWaiting}
@@ -110,15 +111,15 @@
         class="flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-medium bg-muted text-muted-foreground hover:bg-destructive/10 hover:text-destructive transition-colors"
       >
         <Clock class="w-3 h-3 shrink-0" />
-        Queued
+        {t("common.queued")}
         <X class="w-3 h-3 shrink-0" />
       </button>
     {:else if isError}
-      <button class="w-7 h-7 flex items-center justify-center rounded-md hover:bg-accent transition-colors text-destructive" onclick={onOpen} title="Retry">
+      <button class="w-7 h-7 flex items-center justify-center rounded-md hover:bg-accent transition-colors text-destructive" onclick={onOpen} title={t("common.retry")}>
         <AlertCircle class="w-3.5 h-3.5" />
       </button>
     {:else if chapter.has_sources}
-      <button class="w-7 h-7 flex items-center justify-center rounded-md hover:bg-accent transition-colors" onclick={onOpen} title="Download & read">
+      <button class="w-7 h-7 flex items-center justify-center rounded-md hover:bg-accent transition-colors" onclick={onOpen} title={t("detail.downloadRead")}>
         <Download class="w-3.5 h-3.5 text-muted-foreground" />
       </button>
     {:else}

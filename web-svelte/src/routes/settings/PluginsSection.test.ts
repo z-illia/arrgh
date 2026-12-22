@@ -1,3 +1,4 @@
+import { ApiError } from '../../lib/apiErrors'
 import { render, screen, waitFor } from '@testing-library/svelte'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -62,16 +63,17 @@ describe('PluginsSection', () => {
     vi.mocked(api.listPlugins).mockResolvedValue(list([row({
       catalog_version: '2.0.0', update_available: true,
       blocked_reason: 'needs a newer *ARRgh (plugin protocol 2, this one supports 1)',
+      blocked_reason_code: 'plugin_protocol_unsupported',
     })]))
     render(PluginsSection)
     await waitFor(() => expect(screen.getByRole('button', { name: 'Update MangaDex' })).toBeDisabled())
-    expect(screen.getByText(/needs a newer \*ARRgh/)).toBeInTheDocument()
+    expect(screen.getByText(/needs a newer version of \*ARRgh/)).toBeInTheDocument()
   })
 
   // spec: 031/FR-012
   it('shows why an update failed', async () => {
     vi.mocked(api.listPlugins).mockResolvedValue(list([row({ catalog_version: '1.1.0', update_available: true })]))
-    vi.mocked(api.updatePlugin).mockRejectedValue(new Error('422 checksum mismatch: expected a, got b'))
+    vi.mocked(api.updatePlugin).mockRejectedValue(new ApiError(422, 'plugin_checksum_mismatch'))
     render(PluginsSection)
     await waitFor(() => expect(screen.getByRole('button', { name: 'Update MangaDex' })).toBeInTheDocument())
     await userEvent.click(screen.getByRole('button', { name: 'Update MangaDex' }))

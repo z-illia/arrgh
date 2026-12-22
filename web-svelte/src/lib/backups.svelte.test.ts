@@ -1,3 +1,4 @@
+import { ApiError } from './apiErrors'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('./api', () => ({
@@ -64,7 +65,7 @@ describe('BackupsStore', () => {
   })
 
   it('restore sets a friendly error for backup_too_new', async () => {
-    vi.mocked(api.restoreBackup).mockRejectedValue(new Error('422 backup_too_new'))
+    vi.mocked(api.restoreBackup).mockRejectedValue(new ApiError(422, 'backup_too_new'))
     const store = new BackupsStore()
     await store.restore('arrgh-backup-2026-01-01T00-00-00.db')
     expect(store.restoreError).toMatch(/newer version/)
@@ -72,7 +73,7 @@ describe('BackupsStore', () => {
   })
 
   it('restore sets a friendly error for invalid_backup', async () => {
-    vi.mocked(api.restoreBackup).mockRejectedValue(new Error('422 invalid_backup'))
+    vi.mocked(api.restoreBackup).mockRejectedValue(new ApiError(422, 'invalid_backup'))
     const store = new BackupsStore()
     await store.restore('junk.db')
     expect(store.restoreError).toMatch(/not a valid backup/)

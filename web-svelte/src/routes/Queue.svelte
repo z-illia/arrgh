@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from "../lib/i18n.svelte"
   import { ChevronRight, LoaderCircle, Trash2 } from '@lucide/svelte'
   import { QueueStore } from '../lib/queue.svelte'
   import Button from '../lib/components/ui/Button.svelte'
@@ -14,7 +15,7 @@
     <Button variant="ghost" size="icon" onclick={() => window.history.back()}>
       <ChevronRight class="w-4 h-4 rotate-180" />
     </Button>
-    <h1 class="text-base font-semibold flex-1">Download Queue</h1>
+    <h1 class="text-base font-semibold flex-1">{t("queue.heading")}</h1>
     {#if store.canClear}
       <Button
         variant="ghost"
@@ -28,7 +29,7 @@
         {:else}
           <Trash2 class="w-3 h-3" />
         {/if}
-        Clear completed
+        {t("queue.clear")}
       </Button>
     {/if}
   </header>
@@ -36,10 +37,10 @@
   <div class="flex-1 overflow-y-auto">
     <div class="p-4 space-y-1">
       {#if store.loading}
-        <p class="text-muted-foreground text-sm">Loading…</p>
+        <p class="text-muted-foreground text-sm">{t("common.loading")}</p>
       {/if}
       {#if !store.loading && store.data?.length === 0}
-        <p class="text-muted-foreground text-sm">Queue is empty.</p>
+        <p class="text-muted-foreground text-sm">{t("queue.empty")}</p>
       {/if}
       {#each store.data ?? [] as item (item.id)}
         <QueueRow {item} onRemove={() => store.handleRemove(item.id)} />

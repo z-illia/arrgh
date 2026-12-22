@@ -1,4 +1,6 @@
 <script lang="ts">
+  import InterfaceLanguage from './settings/InterfaceLanguage.svelte'
+  import { t } from "../lib/i18n.svelte"
   import { ChevronRight, LoaderCircle } from '@lucide/svelte'
   import { SettingsStore, type Tab } from '../lib/settings.svelte'
   import Button from '../lib/components/ui/Button.svelte'
@@ -17,14 +19,14 @@
 
   const store = new SettingsStore()
 
-  const ADMIN_TABS: { id: Tab; label: string }[] = [
-    { id: 'library', label: 'Library' },
-    { id: 'users', label: 'Users' },
-    { id: 'sources', label: 'Sources' },
-    { id: 'backups', label: 'Backups' },
-    { id: 'logs', label: 'Logs' },
-    { id: 'account', label: 'Account' },
-  ]
+  const ADMIN_TABS: { id: Tab; label: string }[] = $derived([
+    { id: 'library', label: t("nav.library") },
+    { id: 'users', label: t("settings.users") },
+    { id: 'sources', label: t("settings.sources") },
+    { id: 'backups', label: t("settings.backups") },
+    { id: 'logs', label: t("settings.logs") },
+    { id: 'account', label: t("settings.account") },
+  ])
 </script>
 
 {#if store.isLoading}
@@ -33,20 +35,20 @@
   </div>
 {:else}
   <div class="flex flex-col h-full">
-    <header class="flex items-center gap-3 px-4 py-3 border-b border-border bg-card shrink-0">
+    <header class="flex items-center gap-3 px-4 py-3 border-b border-border bg-card shrink-0 flex-wrap">
       <Button variant="ghost" size="icon" onclick={() => window.history.back()}>
         <ChevronRight class="w-4 h-4 rotate-180" />
       </Button>
-      <h1 class="text-base font-semibold">Settings</h1>
+      <h1 class="text-base font-semibold">{t("nav.settings")}</h1>
 
       {#if store.admin}
-        <div class="ml-4 flex rounded-lg bg-muted p-0.5 gap-0.5">
+        <div class="min-w-0 flex flex-wrap rounded-lg bg-muted p-0.5 gap-0.5">
           {#each ADMIN_TABS as t (t.id)}
             <button
               type="button"
               onclick={() => store.setTab(t.id)}
               class={cn(
-                'px-3 py-1 rounded-md text-xs font-semibold transition-colors',
+                'px-2 sm:px-3 py-1 rounded-md text-xs font-semibold transition-colors',
                 store.tab === t.id ? 'bg-card text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground',
               )}
             >
@@ -63,7 +65,7 @@
           {#if store.settings}
             <ServerSettingsSection settings={store.settings} saving={store.saving} onSave={store.handleSave} />
           {:else}
-            <p class="text-sm text-muted-foreground">Failed to load settings.</p>
+            <p class="text-sm text-muted-foreground">{t("settings.loadFailed")}</p>
           {/if}
         </div>
       {/if}
@@ -84,7 +86,7 @@
           {#if store.settings}
             <BackupSection settings={store.settings} saving={store.saving} onSave={store.handleSave} />
           {:else}
-            <p class="text-sm text-muted-foreground">Failed to load settings.</p>
+            <p class="text-sm text-muted-foreground">{t("settings.loadFailed")}</p>
           {/if}
         </div>
       {/if}
@@ -96,12 +98,13 @@
       {#if store.tab === 'account'}
         <div class="space-y-8">
           <ChangePasswordSection />
+          <InterfaceLanguage account />
           <MetadataPreferencesSection />
           <ClientSection />
           <section>
-            <h2 class="text-xs font-semibold uppercase tracking-widest text-muted-foreground mb-3">Session</h2>
+            <h2 class="text-xs font-semibold uppercase tracking-widest text-muted-foreground mb-3">{t("settings.session")}</h2>
             <Button variant="outline" onclick={store.logout} class="text-destructive border-destructive/40 hover:bg-destructive/10">
-              Sign out
+              {t("settings.signOut")}
             </Button>
           </section>
         </div>

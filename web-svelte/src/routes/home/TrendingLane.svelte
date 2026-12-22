@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from "../../lib/i18n.svelte"
   import type { SearchResult } from '../../lib/api'
   import TrendingCard from './TrendingCard.svelte'
 
@@ -14,7 +15,7 @@
     onSelect: (r: SearchResult) => void
   } = $props()
 
-  const BADGES = ['HOT', 'TOP', 'NEW', '🔥', '📈', '⭐', '💥', '🎯']
+  const BADGES = $derived([t('home.hot'), t('home.top'), t('home.newBadge'), '🔥', '📈', '⭐', '💥', '🎯'])
 </script>
 
 {#if loading || items.length >= 2}

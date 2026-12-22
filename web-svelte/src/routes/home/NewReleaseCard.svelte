@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { number, t } from "../../lib/i18n.svelte"
   import { Download, Play } from '@lucide/svelte'
   import { api, type NewReleaseItem } from '../../lib/api'
   import { timeAgo } from './timeAgo'
@@ -19,7 +20,7 @@
           : ''
       : '',
   )
-  const chNum = $derived(Number.isInteger(item.chapter_number) ? item.chapter_number : item.chapter_number.toFixed(1))
+  const chNum = $derived(number(item.chapter_number, { maximumFractionDigits: 1 }))
 
   function handleKeydown(e: KeyboardEvent) {
     if (e.key === 'Enter' || e.key === ' ') onClick()
@@ -41,7 +42,7 @@
       <img src={src} alt="" class="w-full aspect-[2/3] object-cover bg-muted block" onerror={() => (failed = true)} />
     {/if}
     <div class="absolute top-2 left-2 px-1.5 py-0.5 rounded-md bg-primary text-primary-foreground text-[10px] font-black leading-none">
-      Ch.{chNum}
+      {t("common.chapterShort")}{chNum}
     </div>
     {#if item.downloaded}
       <div class="absolute top-2 right-2 p-0.5 rounded-full bg-black/50">

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from "../../lib/i18n.svelte"
   import { api } from '../../lib/api'
 
   let { mangaId, value }: { mangaId: string; value: boolean } = $props()
@@ -15,11 +16,11 @@
 
 <div class="rounded-lg bg-card border border-border p-4 space-y-2">
   <div class="flex items-center justify-between gap-3">
-    <p class="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">Explicit Content</p>
+    <p class="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">{t("detail.explicit")}</p>
     <button
       type="button"
       onclick={toggle}
-      aria-label="Toggle explicit content"
+      aria-label={t("detail.toggleExplicit")}
       class={`relative w-10 h-[22px] rounded-full transition-colors overflow-hidden ${current ? 'bg-orange-500' : 'bg-muted'}`}
     >
       <span
@@ -28,6 +29,6 @@
     </button>
   </div>
   <p class="text-xs text-muted-foreground">
-    {current ? 'Marked 18+ — only users with explicit access can see this.' : 'Not marked explicit — visible to all users.'}
+    {current ? t("detail.explicitOn") : t("detail.explicitOff")}
   </p>
 </div>

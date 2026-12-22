@@ -3,7 +3,7 @@ use axum::response::{IntoResponse, Response};
 use axum::Json;
 use serde_json::json;
 
-/// One error type for every handler. Serialises to `{"error": "..."}` with the
+/// One error type for every handler. Serialises to `{"error": "...", "code": "..."}` with the
 /// matching status — same shape the .NET server returns via `Results.Problem` /
 /// `Results.NotFound`.
 #[derive(Debug)]
@@ -43,7 +43,43 @@ impl IntoResponse for AppError {
                 )
             }
         };
-        (status, Json(json!({ "error": msg }))).into_response()
+        let code = match (status, msg.as_str()) {
+            (StatusCode::UNPROCESSABLE_ENTITY, "invalid interface language") => {
+                "invalid_interface_language"
+            }
+            (StatusCode::UNPROCESSABLE_ENTITY, "password too short") => "password_too_short",
+            (StatusCode::UNPROCESSABLE_ENTITY, "Invalid metadata language code") => {
+                "invalid_metadata_language"
+            }
+            (StatusCode::UNPROCESSABLE_ENTITY, "Enter 1 to 20 priority languages") => {
+                "invalid_metadata_priority"
+            }
+            (StatusCode::UNPROCESSABLE_ENTITY, "invalid_backup") => "invalid_backup",
+            (StatusCode::UNPROCESSABLE_ENTITY, "backup_too_new") => "backup_too_new",
+            (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "no backup destination configured — set one in Settings first",
+            ) => "backup_destination_required",
+            (StatusCode::UNPROCESSABLE_ENTITY, message)
+                if message.starts_with("checksum mismatch") =>
+            {
+                "plugin_checksum_mismatch"
+            }
+            (StatusCode::UNPROCESSABLE_ENTITY, message)
+                if message.starts_with("needs a newer *ARRgh") =>
+            {
+                "plugin_protocol_unsupported"
+            }
+            (StatusCode::UNAUTHORIZED, _) => "unauthorized",
+            (StatusCode::FORBIDDEN, _) => "forbidden",
+            (StatusCode::NOT_FOUND, _) => "not_found",
+            (StatusCode::CONFLICT, _) => "conflict",
+            (StatusCode::BAD_REQUEST, _) => "bad_request",
+            (StatusCode::UNPROCESSABLE_ENTITY, _) => "invalid_input",
+            (StatusCode::BAD_GATEWAY, _) => "upstream_unavailable",
+            _ => "internal_error",
+        };
+        (status, Json(json!({ "error": msg, "code": code }))).into_response()
     }
 }
 

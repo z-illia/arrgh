@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { contentType } from "../i18n.svelte"
   import { cn } from '../utils'
 
   const COLORS: Record<string, { bg: string; border: string; text: string }> = {
@@ -14,5 +15,5 @@
 </script>
 
 <span class={cn(textCls, 'px-2 py-0.5 rounded-full border font-semibold capitalize', c.bg, c.border, c.text)}>
-  {type}
+  {contentType(type)}
 </span>

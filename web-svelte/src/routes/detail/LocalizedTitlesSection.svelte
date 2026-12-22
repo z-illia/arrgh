@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from "../../lib/i18n.svelte"
   import Button from '../../lib/components/ui/Button.svelte'
   import type { DisplayTitleSelection, Title } from '../../lib/types'
 
@@ -23,16 +24,16 @@
 
 <div class="mb-3 rounded-lg bg-card border border-border p-4 space-y-3">
   <label class="grid gap-1 text-xs font-semibold">
-    Display title
+    {t("alias.display")}
     <select class="bg-muted rounded-md p-2" value={selected} disabled={pending}
       onchange={(event) => {
         select(event.currentTarget.value)
         event.currentTarget.value = selected
       }}>
-      <option value="auto">Use language preferences</option>
-      <option value="canonical">{manga.title} (library title)</option>
+      <option value="auto">{t("alias.preferences")}</option>
+      <option value="canonical">{manga.title} {t("alias.libraryTitle")}</option>
       {#each aliases as alias (alias.id)}
-        <option value={alias.id}>{alias.alias} ({[alias.language ?? 'unknown', alias.source].filter(Boolean).join(', ')})</option>
+        <option value={alias.id}>{alias.alias} ({[alias.language ?? t('common.unknown'), alias.source].filter(Boolean).join(', ')})</option>
       {/each}
     </select>
   </label>
@@ -48,21 +49,21 @@
         <p class="text-sm">{alias.alias}</p>
         {#if alias.source || alias.is_original}
           <p class="text-xs text-muted-foreground">
-            {[alias.source, alias.is_original ? 'Original title' : null].filter(Boolean).join(' · ')}
+            {[alias.source, alias.is_original ? t("alias.original") : null].filter(Boolean).join(' · ')}
           </p>
         {/if}
       </div>
       <label class="grid gap-1 text-xs">
-        Language
+        {t("common.language")}
         {#key alias.language}
-          <input name="language" value={alias.language ?? ''} placeholder="Unknown" maxlength="35"
+          <input name="language" value={alias.language ?? ''} placeholder={t("common.unknown")} maxlength="35"
             disabled={pending} class="w-24 bg-muted rounded-md p-1.5" />
         {/key}
       </label>
-      <Button size="sm" variant="outline" type="submit" disabled={pending}>Save</Button>
+      <Button size="sm" variant="outline" type="submit" disabled={pending}>{t("common.save")}</Button>
       {#if aliases.findIndex((candidate) => candidate.alias === alias.alias) === index}
         <Button size="sm" variant="ghost" type="button" disabled={pending}
-          aria-label={`Remove alias ${alias.alias}`} onclick={() => onRemove(alias.alias)}>Remove</Button>
+          aria-label={t('alias.remove', { name: alias.alias })} onclick={() => onRemove(alias.alias)}>{t("common.remove")}</Button>
       {/if}
     </form>
   {/each}

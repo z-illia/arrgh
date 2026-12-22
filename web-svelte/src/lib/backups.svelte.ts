@@ -1,3 +1,5 @@
+import { errorKey, errorStatus } from './apiErrors'
+import { t } from "./i18n.svelte"
 import { api, type BackupRow } from './api'
 
 export class BackupsStore {
@@ -5,8 +7,11 @@ export class BackupsStore {
   loading = $state(true)
   backingUp = $state(false)
   restoring = $state(false)
-  error = $state('')
-  restoreError = $state('')
+  #error = $state('')
+  #restoreError = $state('')
+
+  get error() { return this.#error ? t(this.#error) : '' }
+  get restoreError() { return this.#restoreError ? t(this.#restoreError) : '' }
 
   constructor() {
     this.load()
@@ -17,7 +22,7 @@ export class BackupsStore {
     try {
       this.backups = await api.listBackups()
     } catch {
-      this.error = 'Failed to load backups.'
+      this.#error = "backup.loadFailed"
     } finally {
       this.loading = false
     }
@@ -25,15 +30,12 @@ export class BackupsStore {
 
   async backupNow() {
     this.backingUp = true
-    this.error = ''
+    this.#error = ''
     try {
       await api.createBackup()
       await this.load()
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : ''
-      this.error = msg.includes('422')
-        ? 'Set a backup destination in Settings first.'
-        : 'Backup failed.'
+      this.#error = errorStatus(err) === 422 ? 'backup.unset' : 'backup.failed'
     } finally {
       this.backingUp = false
     }
@@ -44,22 +46,18 @@ export class BackupsStore {
       await api.deleteBackup(filename)
       await this.load()
     } catch {
-      this.error = 'Failed to delete backup.'
+      this.#error = "backup.deleteFailed"
     }
   }
 
   async restore(filename: string) {
     this.restoring = true
-    this.restoreError = ''
+    this.#restoreError = ''
     try {
       await api.restoreBackup(filename)
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : ''
-      this.restoreError = msg.includes('backup_too_new')
-        ? 'This backup is from a newer version of *ARRgh — upgrade before restoring it.'
-        : msg.includes('invalid_backup')
-          ? 'This is not a valid backup file.'
-          : 'Restore failed.'
+      const key = errorKey(err, 'backup.restoreFailed')
+      this.#restoreError = key === 'api.invalidInput' ? 'backup.restoreFailed' : key
     } finally {
       this.restoring = false
     }
@@ -67,16 +65,12 @@ export class BackupsStore {
 
   async restoreUpload(file: File) {
     this.restoring = true
-    this.restoreError = ''
+    this.#restoreError = ''
     try {
       await api.restoreBackupUpload(file)
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : ''
-      this.restoreError = msg.includes('backup_too_new')
-        ? 'This backup is from a newer version of *ARRgh — upgrade before restoring it.'
-        : msg.includes('invalid_backup')
-          ? 'This is not a valid backup file.'
-          : 'Restore failed.'
+      const key = errorKey(err, 'backup.restoreFailed')
+      this.#restoreError = key === 'api.invalidInput' ? 'backup.restoreFailed' : key
     } finally {
       this.restoring = false
     }

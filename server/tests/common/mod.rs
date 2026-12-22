@@ -293,7 +293,7 @@ pub async fn seed_user(
 ) -> arrgh_server::users::UserRow {
     let id = uuid::Uuid::new_v4().to_string();
     let hash = arrgh_server::auth::hash_password("password123").unwrap();
-    arrgh_server::users::insert(&state.db, &id, username, &hash, role, allow_explicit)
+    arrgh_server::users::insert(&state.db, &id, username, &hash, role, allow_explicit, None)
         .await
         .unwrap();
     arrgh_server::users::find_by_id(&state.db, &id)

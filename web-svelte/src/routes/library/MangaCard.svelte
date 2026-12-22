@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from "../../lib/i18n.svelte"
   import { LoaderCircle, Trash2 } from '@lucide/svelte'
   import { api } from '../../lib/api'
   import type { Title } from '../../lib/types'
@@ -59,15 +60,15 @@
     {#if isSyncing}
       <div class="absolute inset-0 flex flex-col items-center justify-center gap-1.5 px-2 pointer-events-none">
         <LoaderCircle class="w-5 h-5 animate-spin text-primary shrink-0" />
-        <span class="text-[10px] font-medium text-primary text-center line-clamp-3 leading-tight">
-          {syncMessage ?? 'Building…'}
+        <span title={syncMessage} class="text-[10px] font-medium text-primary text-center line-clamp-3 leading-tight">
+          {t("detail.syncing")}
         </span>
       </div>
     {/if}
     {#if hasWarnings && !isSyncing}
       <div
         class="absolute top-2 left-2 w-5 h-5 rounded-full bg-amber-500/90 flex items-center justify-center"
-        title="Some sources could not be matched — click title to refresh metadata"
+        title={t("library.sourceWarning")}
       >
         <span class="text-[9px] font-bold text-white leading-none">!</span>
       </div>
@@ -93,7 +94,7 @@
         onclick={(e) => e.stopPropagation()}
         role="presentation"
       >
-        <p class="text-[10px] font-semibold text-center text-foreground">Remove title?</p>
+        <p class="text-[10px] font-semibold text-center text-foreground">{t("library.removeQuestion")}</p>
         {#if hasDownloads}
           <button
             class="w-full text-[10px] px-2 py-1 rounded bg-destructive text-destructive-foreground font-medium hover:opacity-90 transition-opacity"
@@ -102,7 +103,7 @@
               onRemove(true)
             }}
           >
-            Remove + delete files
+            {t("common.deleteFiles")}
           </button>
         {/if}
         <button
@@ -112,13 +113,13 @@
             onRemove(false)
           }}
         >
-          {hasDownloads ? 'Library only' : 'Remove'}
+          {hasDownloads ? t("library.only") : t("common.remove")}
         </button>
         <button
           class="w-full text-[10px] text-muted-foreground hover:text-foreground transition-colors"
           onclick={() => (confirming = false)}
         >
-          Cancel
+          {t("common.cancel")}
         </button>
       </div>
     {/if}
@@ -141,8 +142,8 @@
     {#if (manga.total_chapters ?? 0) > 0}
       <div class="space-y-1">
         <div class="flex items-center justify-between text-[10px] text-muted-foreground">
-          <span>{manga.total_chapters} ch{(manga.downloaded_chapters ?? 0) > 0 ? ` · ${manga.downloaded_chapters} DL` : ''}</span>
-          <span>{manga.chapters_read ?? 0}/{manga.total_chapters} read</span>
+          <span>{t('common.chapterShortCount', { count: manga.total_chapters ?? 0 })}{manga.downloaded_chapters ? ` · ${t('library.downloadedCount', { count: manga.downloaded_chapters })}` : ''}</span>
+          <span>{t('common.readCount', { read: manga.chapters_read ?? 0, total: manga.total_chapters ?? 0 })}</span>
         </div>
         <div class="h-0.5 rounded-full bg-muted overflow-hidden">
           <div

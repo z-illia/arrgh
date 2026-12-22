@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from "../lib/i18n.svelte"
   import { onMount } from 'svelte'
   import { Search, ChevronRight, AlertCircle } from '@lucide/svelte'
   import Input from '../lib/components/ui/Input.svelte'
@@ -17,10 +18,10 @@
 
 <div class="flex flex-col h-full">
   <header class="flex items-center gap-3 px-4 py-3 border-b border-border bg-card shrink-0">
-    <Button variant="ghost" size="icon" onclick={() => window.history.back()} title="Back">
+    <Button variant="ghost" size="icon" onclick={() => window.history.back()} title={t("common.back")}>
       <ChevronRight class="w-4 h-4 rotate-180" />
     </Button>
-    <h1 class="text-base font-semibold">Discover</h1>
+    <h1 class="text-base font-semibold">{t("nav.discover")}</h1>
   </header>
 
   <div class="flex-1 overflow-y-auto">
@@ -30,26 +31,26 @@
           <Search class="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
           <Input
             class="pl-9"
-            placeholder="Search for manga, manhwa, manhua, novels, or hentai…"
+            placeholder={t("discover.placeholder")}
             value={store.query}
             oninput={(e: Event) => (store.query = (e.currentTarget as HTMLInputElement).value)}
             onkeydown={(e: KeyboardEvent) => e.key === 'Enter' && store.submit()}
             autofocus
           />
         </div>
-        <select aria-label="Search source" value={store.searchSource}
+        <select aria-label={t("discover.searchSource")} value={store.searchSource}
           onchange={(event) => {
             store.searchSource = event.currentTarget.value
             store.submit()
           }} class="bg-card border border-border rounded-md px-2 text-sm">
-          <option value="all">All</option>
-          <option value="metadata">Metadata providers</option>
+          <option value="all">{t("common.all")}</option>
+          <option value="metadata">{t("discover.providers")}</option>
           {#each store.installedSources as source (source.key)}
             <option value={source.key}>{source.label}</option>
           {/each}
         </select>
         <Button onclick={() => store.submit()} disabled={store.isFetching}>
-          {store.isFetching ? '…' : 'Search'}
+          {store.isFetching ? '…' : t("common.search")}
         </Button>
       </div>
 
@@ -78,7 +79,7 @@
           />
 
           {#if (store.filteredData?.length ?? 0) === 0 && !store.isFetching}
-            <p class="text-muted-foreground text-sm">{store.hasSourceIssues ? 'No matches from sources that responded.' : 'No results.'}</p>
+            <p class="text-muted-foreground text-sm">{store.hasSourceIssues ? t("discover.noMatches") : t("common.noResults")}</p>
           {/if}
 
           {#each store.filteredData ?? [] as r (`${r.source}:${r.mangaupdates_id}`)}

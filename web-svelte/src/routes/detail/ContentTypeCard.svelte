@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { contentType, t } from "../../lib/i18n.svelte"
   import { api } from '../../lib/api'
   import { cn } from '../../lib/utils'
 
@@ -21,7 +22,7 @@
 </script>
 
 <div class="rounded-lg bg-card border border-border p-4 space-y-2">
-  <p class="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">Content Type</p>
+  <p class="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">{t("detail.contentType")}</p>
   <div class="flex flex-wrap gap-1.5">
     {#each CONTENT_TYPES as ct (ct)}
       <button
@@ -33,9 +34,9 @@
           current === ct ? 'bg-primary text-primary-foreground' : 'bg-muted text-muted-foreground hover:text-foreground hover:bg-muted/80',
         )}
       >
-        {ct}
+        {contentType(ct)}
       </button>
     {/each}
   </div>
-  <p class="text-xs text-muted-foreground">Changing type clears incompatible sources and re-matches.</p>
+  <p class="text-xs text-muted-foreground">{t("detail.typeHint")}</p>
 </div>

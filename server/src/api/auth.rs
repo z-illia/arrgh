@@ -35,6 +35,7 @@ async fn status(State(state): State<AppState>) -> AppResult<Json<StatusResponse>
 struct RegisterBody {
     username: String,
     password: String,
+    interface_language: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -44,6 +45,7 @@ struct AuthResponse {
     user_id: String,
     role: String,
     allow_explicit: bool,
+    interface_language: Option<String>,
 }
 
 async fn register(
@@ -60,10 +62,21 @@ async fn register(
         ));
     }
 
+    validate_interface_language(body.interface_language.as_deref())?;
+
     let id = uuid::Uuid::new_v4().to_string();
     let username = body.username.trim();
     let hash = auth::hash_password(&body.password)?;
-    users::insert(&state.db, &id, username, &hash, users::ROLE_ADMIN, true).await?;
+    users::insert(
+        &state.db,
+        &id,
+        username,
+        &hash,
+        users::ROLE_ADMIN,
+        true,
+        body.interface_language.as_deref(),
+    )
+    .await?;
 
     let secret = jwt_secret(&state)?;
     let token = auth::create_token(&id, username, users::ROLE_ADMIN, true, secret)?;
@@ -73,6 +86,7 @@ async fn register(
         user_id: id,
         role: users::ROLE_ADMIN.into(),
         allow_explicit: true,
+        interface_language: body.interface_language,
     }))
 }
 
@@ -108,6 +122,7 @@ async fn login(
         user_id: user.id,
         role: user.role,
         allow_explicit: user.allow_explicit,
+        interface_language: user.interface_language,
     }))
 }
 
@@ -117,6 +132,7 @@ struct MeResponse {
     username: String,
     role: String,
     allow_explicit: bool,
+    interface_language: Option<String>,
 }
 
 async fn me(claims: Claims, State(state): State<AppState>) -> AppResult<Json<MeResponse>> {
@@ -128,6 +144,7 @@ async fn me(claims: Claims, State(state): State<AppState>) -> AppResult<Json<MeR
         username: user.username,
         role: user.role,
         allow_explicit: user.allow_explicit,
+        interface_language: user.interface_language,
     }))
 }
 
@@ -135,6 +152,7 @@ async fn me(claims: Claims, State(state): State<AppState>) -> AppResult<Json<MeR
 struct PatchMeBody {
     password: Option<String>,
     allow_explicit: Option<bool>,
+    interface_language: Option<String>,
 }
 
 async fn patch_me(
@@ -145,6 +163,8 @@ async fn patch_me(
     let user = users::find_by_id(&state.db, &claims.user_id)
         .await?
         .ok_or(AppError::NotFound)?;
+
+    validate_interface_language(body.interface_language.as_deref())?;
 
     if let Some(password) = &body.password {
         if password.len() < 6 {
@@ -157,6 +177,10 @@ async fn patch_me(
         users::update_allow_explicit(&state.db, &user.id, allow_explicit).await?;
     }
 
+    if let Some(language) = body.interface_language.as_deref() {
+        users::update_interface_language(&state.db, &user.id, language).await?;
+    }
+
     let updated = users::find_by_id(&state.db, &user.id)
         .await?
         .ok_or(AppError::NotFound)?;
@@ -165,7 +189,17 @@ async fn patch_me(
         username: updated.username,
         role: updated.role,
         allow_explicit: updated.allow_explicit,
+        interface_language: updated.interface_language,
     }))
+}
+
+fn validate_interface_language(language: Option<&str>) -> AppResult<()> {
+    if language.is_some_and(|language| !matches!(language, "en" | "uk")) {
+        return Err(AppError::UnprocessableEntity(
+            "invalid interface language".into(),
+        ));
+    }
+    Ok(())
 }
 
 fn jwt_secret(state: &AppState) -> Result<&str, AppError> {

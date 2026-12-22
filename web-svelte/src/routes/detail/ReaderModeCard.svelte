@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from "../../lib/i18n.svelte"
   import { api } from '../../lib/api'
   import SettingSegmentCard from './SettingSegmentCard.svelte'
   import SegmentControl from './SegmentControl.svelte'
@@ -7,11 +8,11 @@
 
   // svelte-ignore state_referenced_locally
   let current = $state(value)
-  const options: { label: string; v: string | null }[] = [
-    { label: 'Global', v: null },
-    { label: 'Paged', v: 'paged' },
-    { label: 'Scroll', v: 'scroll' },
-  ]
+  const options: { label: string; v: string | null }[] = $derived([
+    { label: t('common.global'), v: null },
+    { label: t("common.paged"), v: 'paged' },
+    { label: t("common.scroll"), v: 'scroll' },
+  ])
 
   async function handleSelect(i: number) {
     const v = options[i].v
@@ -21,14 +22,14 @@
 
   const description = $derived(
     current == null
-      ? 'Uses the global reader mode setting.'
+      ? t("detail.readerDefault")
       : current === 'paged'
-        ? 'One page at a time, tap/click to advance.'
-        : 'All pages in a continuous vertical scroll.',
+        ? t("detail.readerPaged")
+        : t("detail.readerScroll"),
   )
 </script>
 
-<SettingSegmentCard label="Reader Mode" {description}>
+<SettingSegmentCard label={t("detail.readerMode")} {description}>
   <SegmentControl
     options={options.map((o) => o.label)}
     active={options.findIndex((o) => o.v === current)}

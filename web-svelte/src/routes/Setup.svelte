@@ -1,4 +1,6 @@
 <script lang="ts">
+  import InterfaceLanguage from './settings/InterfaceLanguage.svelte'
+  import { t } from "../lib/i18n.svelte"
   import { cn } from '../lib/utils'
   import { SetupStore } from '../lib/setup.svelte'
   import StepAccount from './setup/StepAccount.svelte'
@@ -14,11 +16,11 @@
     <div class="text-center space-y-2">
       <h1 class="text-4xl font-black tracking-tight text-primary">*ARRgh</h1>
       {#if store.step === 1}
-        <p class="text-sm font-semibold">Welcome — create your account</p>
-        <p class="text-xs text-muted-foreground">One-time setup for your self-hosted library.</p>
+        <p class="text-sm font-semibold">{t("setup.welcome")}</p>
+        <p class="text-xs text-muted-foreground">{t("setup.intro")}</p>
       {:else}
-        <p class="text-sm font-semibold">Configure your library</p>
-        <p class="text-xs text-muted-foreground">These can be changed later in Settings.</p>
+        <p class="text-sm font-semibold">{t("setup.configure")}</p>
+        <p class="text-xs text-muted-foreground">{t("setup.changeLater")}</p>
       {/if}
     </div>
 
@@ -29,6 +31,7 @@
     </div>
 
     {#if store.step === 1}
+      <InterfaceLanguage />
       <StepAccount onDone={() => store.goToStep2()} />
     {:else}
       <StepSettings onDone={() => store.finish()} />

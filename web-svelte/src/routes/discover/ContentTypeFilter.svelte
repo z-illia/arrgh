@@ -1,14 +1,15 @@
 <script lang="ts">
+  import { t } from "../../lib/i18n.svelte"
   import { cn } from '../../lib/utils'
 
-  const CONTENT_TYPES = [
-    { value: 'manga', label: 'Manga' },
-    { value: 'manhwa', label: 'Manhwa' },
-    { value: 'manhua', label: 'Manhua' },
-    { value: 'one-shot', label: 'One-shot' },
-    { value: 'novel', label: 'Novel' },
-    { value: 'hentai', label: 'Hentai' },
-  ] as const
+  const CONTENT_TYPES = $derived([
+    { value: 'manga', label: t('typeLabel.manga') },
+    { value: 'manhwa', label: t('typeLabel.manhwa') },
+    { value: 'manhua', label: t('typeLabel.manhua') },
+    { value: 'one-shot', label: t('typeLabel.one-shot') },
+    { value: 'novel', label: t('typeLabel.novel') },
+    { value: 'hentai', label: t('typeLabel.hentai') },
+  ])
 
   let {
     value,
@@ -35,7 +36,7 @@
           : 'bg-muted text-muted-foreground border-transparent hover:border-border hover:text-foreground',
       )}
     >
-      All
+      {t("common.all")}
     </button>
     {#each visible as ct (ct.value)}
       <button

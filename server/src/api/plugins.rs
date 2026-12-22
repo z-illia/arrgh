@@ -84,6 +84,7 @@ struct PluginStatus {
     update_available: bool,
     /// Set only when an update is available but can't run.
     blocked_reason: Option<String>,
+    blocked_reason_code: Option<&'static str>,
 }
 
 #[derive(Serialize)]
@@ -137,6 +138,9 @@ async fn status(claims: Claims, State(state): State<AppState>) -> AppResult<Json
                 blocked_reason: entry
                     .filter(|_| update_available)
                     .and_then(|e| plugins::blocked_reason(e, protocol)),
+                blocked_reason_code: entry
+                    .filter(|_| update_available)
+                    .and_then(|e| plugins::blocked_reason_code(e, protocol)),
                 catalog_version: entry.map(|e| e.version.clone()),
                 update_available,
                 id: p.id,
@@ -165,6 +169,7 @@ async fn status(claims: Claims, State(state): State<AppState>) -> AppResult<Json
             catalog_version: Some(e.version.clone()),
             update_available: false,
             blocked_reason: None,
+            blocked_reason_code: None,
         });
     }
     Ok(Json(StatusResponse {

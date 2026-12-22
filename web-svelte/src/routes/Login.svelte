@@ -1,4 +1,6 @@
 <script lang="ts">
+  import InterfaceLanguage from './settings/InterfaceLanguage.svelte'
+  import { t } from "../lib/i18n.svelte"
   import { LoaderCircle } from '@lucide/svelte'
   import Button from '../lib/components/ui/Button.svelte'
   import Input from '../lib/components/ui/Input.svelte'
@@ -23,24 +25,26 @@
   <div class="w-full max-w-sm space-y-8">
     <div class="text-center space-y-1">
       <h1 class="text-4xl font-black tracking-tight text-primary">*ARRgh</h1>
-      <p class="text-sm text-muted-foreground">Sign in to your library</p>
+      <p class="text-sm text-muted-foreground">{t("auth.prompt")}</p>
     </div>
+
+    <InterfaceLanguage />
 
     <form onsubmit={(e) => store.submit(e)} class="space-y-4">
       <div class="space-y-2">
-        <label for="login-username" class="text-sm font-medium text-foreground">Username</label>
+        <label for="login-username" class="text-sm font-medium text-foreground">{t("common.username")}</label>
         <Input
           id="login-username"
           type="text"
           autocomplete="username"
           bind:value={store.username}
-          placeholder="Username"
+          placeholder={t("common.username")}
           required
           autofocus
         />
       </div>
       <div class="space-y-2">
-        <label for="login-password" class="text-sm font-medium text-foreground">Password</label>
+        <label for="login-password" class="text-sm font-medium text-foreground">{t("common.password")}</label>
         <Input
           id="login-password"
           type="password"
@@ -57,7 +61,7 @@
 
       <Button type="submit" class="w-full" disabled={store.loading}>
         {#if store.loading}<LoaderCircle class="w-4 h-4 animate-spin mr-2" />{/if}
-        Sign In
+        {t("auth.signIn")}
       </Button>
     </form>
   </div>

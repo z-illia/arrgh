@@ -100,25 +100,40 @@ pub fn update_available(loaded: Option<&str>, catalog: &str) -> bool {
 
 /// Why this entry can't be installed/updated right now, or `None` if it can
 /// (FR-005, FR-006). `host_protocol` is `None` when plugin-host didn't answer.
-pub fn blocked_reason(entry: &PluginIndexEntry, host_protocol: Option<u32>) -> Option<String> {
+pub fn blocked_reason_code(
+    entry: &PluginIndexEntry,
+    host_protocol: Option<u32>,
+) -> Option<&'static str> {
     if entry
         .download_url
         .as_deref()
         .is_none_or(|u| u.trim().is_empty())
     {
-        return Some("no download for this version in the catalog yet".into());
+        return Some("plugin_download_missing");
     }
     if entry.sha256.as_deref().is_none_or(|s| s.trim().is_empty()) {
-        return Some("the catalog entry has no checksum".into());
+        return Some("plugin_checksum_missing");
     }
     match host_protocol {
-        None => Some("plugin host unreachable".into()),
-        Some(host) if entry.protocol > host => Some(format!(
-            "needs a newer *ARRgh (plugin protocol {}, this one supports {host})",
-            entry.protocol
-        )),
+        None => Some("plugin_host_unreachable"),
+        Some(host) if entry.protocol > host => Some("plugin_protocol_unsupported"),
         Some(_) => None,
     }
+}
+
+pub fn blocked_reason(entry: &PluginIndexEntry, host_protocol: Option<u32>) -> Option<String> {
+    let reason = match blocked_reason_code(entry, host_protocol)? {
+        "plugin_download_missing" => "no download for this version in the catalog yet".into(),
+        "plugin_checksum_missing" => "the catalog entry has no checksum".into(),
+        "plugin_host_unreachable" => "plugin host unreachable".into(),
+        "plugin_protocol_unsupported" => format!(
+            "needs a newer *ARRgh (plugin protocol {}, this one supports {})",
+            entry.protocol,
+            host_protocol.unwrap_or_default()
+        ),
+        _ => return None,
+    };
+    Some(reason)
 }
 
 #[cfg(test)]

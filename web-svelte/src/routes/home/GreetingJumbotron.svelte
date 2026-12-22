@@ -1,20 +1,21 @@
 <script lang="ts">
+  import { contentType, plural, t } from "../../lib/i18n.svelte"
   import { api, getUsername } from '../../lib/api'
   import type { Title } from '../../lib/types'
 
   function greeting(): string {
     const hour = new Date().getHours()
-    if (hour < 12) return 'Good morning'
-    if (hour < 17) return 'Good afternoon'
-    return 'Good evening'
+    if (hour < 12) return t("home.morning")
+    if (hour < 17) return t("home.afternoon")
+    return t("home.evening")
   }
-
-  const TYPE_LABELS: Record<string, string> = { manga: 'manga', manhwa: 'manhwa', manhua: 'manhua', novel: 'novel' }
 
   function libraryLabel(typeCounts: Record<string, number>): string {
     const entries = Object.entries(typeCounts).filter(([, n]) => n > 0)
     if (entries.length === 0) return ''
-    return entries.map(([type, n]) => `${n} ${TYPE_LABELS[type] ?? type}`).join(' · ') + ' in library'
+    return t('home.inLibrarySummary', {
+      items: entries.map(([type, n]) => t('common.countedItem', { count: n, item: contentType(type) })).join(' · '),
+    })
   }
 
   let {
@@ -66,11 +67,11 @@
       {#if totalRead > 0}
         <span class="flex items-center gap-1.5">
           <span class="w-1 h-1 rounded-full bg-muted-foreground inline-block"></span>
-          <span><span class="font-semibold text-foreground">{totalRead}</span> chapters read</span>
+          <span>{plural('home.readChapters', totalRead)}</span>
         </span>
       {/if}
       {#if totalManga === 0}
-        <span class="text-muted-foreground">Your library is empty — discover some manga to get started.</span>
+        <span class="text-muted-foreground">{t("home.empty")}</span>
       {/if}
     </div>
   </div>

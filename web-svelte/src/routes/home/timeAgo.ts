@@ -1,11 +1,16 @@
+import { i18n, plural, relative, t } from '../../lib/i18n.svelte'
+
 export function timeAgo(iso: string): string {
   const diff = Date.now() - new Date(iso).getTime()
-  const mins = Math.floor(diff / 60000)
-  if (mins < 1) return 'Just now'
-  if (mins < 60) return `${mins}m ago`
-  const hrs = Math.floor(mins / 60)
-  if (hrs < 24) return `${hrs} hour${hrs !== 1 ? 's' : ''} ago`
-  const days = Math.floor(hrs / 24)
-  if (days === 1) return 'Yesterday'
-  return `${days} days ago`
+  if (!Number.isFinite(diff)) return t('time.invalid')
+  const minutes = Math.max(0, Math.floor(diff / 60000))
+  if (minutes < 1) return t('time.now')
+  const hours = Math.floor(minutes / 60)
+  const days = Math.floor(hours / 24)
+  if (i18n.locale === 'uk') {
+    return days ? relative(-days, 'day') : hours ? relative(-hours, 'hour') : relative(-minutes, 'minute')
+  }
+  if (minutes < 60) return plural('time.minutes', minutes)
+  if (hours < 24) return plural('time.hours', hours)
+  return days === 1 ? t('time.yesterday') : plural('time.days', days)
 }

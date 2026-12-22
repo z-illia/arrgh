@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { errorKey, messageForCode } from '../../lib/apiErrors'
+  import { t } from "../../lib/i18n.svelte"
   import { LoaderCircle, Download, RotateCcw, TriangleAlert } from '@lucide/svelte'
   import { api, type PluginStatusList } from '../../lib/api'
 
@@ -13,7 +15,7 @@
   function reload() {
     api.listPlugins()
       .then((d) => { data = d; loadError = '' })
-      .catch(() => (loadError = 'Failed to load plugins.'))
+      .catch(() => (loadError = t("plugins.loadFailed")))
   }
 
   reload()
@@ -25,9 +27,7 @@
       await action(id)
       reload()
     } catch (err: unknown) {
-      // "422 checksum mismatch: …" → the reason after the status code
-      const msg = err instanceof Error ? err.message.replace(/^\d{3}\s*/, '') : ''
-      actionError = { id, message: msg || 'Failed.' }
+      actionError = { id, message: errorKey(err, 'plugins.actionFailed') }
     } finally {
       busy = null
     }
@@ -35,17 +35,17 @@
 </script>
 
 <section class="space-y-3">
-  <span class="text-xs font-medium text-muted-foreground">Plugins</span>
+  <span class="text-xs font-medium text-muted-foreground">{t("plugins.title")}</span>
 
   {#if data?.catalog === 'fallback'}
     <p class="flex items-center gap-1.5 text-xs text-muted-foreground">
       <TriangleAlert class="w-3.5 h-3.5 shrink-0" />
-      Plugin catalog unreachable — showing the copy shipped with this version of *ARRgh.
+      {t("plugins.fallback")}
     </p>
   {:else if data && data.catalog === null}
     <p class="flex items-center gap-1.5 text-xs text-muted-foreground">
       <TriangleAlert class="w-3.5 h-3.5 shrink-0" />
-      The plugin catalog is unavailable, so updates can't be checked. Installed plugins keep working.
+      {t("plugins.offline")}
     </p>
   {/if}
 
@@ -62,47 +62,47 @@
             <div class="flex-1 min-w-0 flex items-center gap-2 flex-wrap">
               <p class="text-sm font-medium truncate">{p.name}</p>
               {#if p.update_available}
-                <span class="text-[10px] text-primary">{p.loaded_version ?? 'unknown'} → {p.catalog_version}</span>
+                <span class="text-[10px] text-primary">{p.loaded_version ?? t('common.unknown')} → {p.catalog_version}</span>
               {:else}
-                <span class="text-[10px] text-muted-foreground">{p.loaded_version ? `v${p.loaded_version}` : 'version unknown'}</span>
+                <span class="text-[10px] text-muted-foreground">{p.loaded_version ? `v${p.loaded_version}` : t('plugins.versionUnknown')}</span>
               {/if}
               <span class="px-1.5 rounded-full bg-card border border-border text-[10px] text-muted-foreground">
-                {p.origin === 'downloaded' ? 'updated' : 'bundled'}
+                {p.origin === 'downloaded' ? t('plugins.updated') : t("sources.bundled")}
               </span>
             </div>
 
             {#if p.update_available}
               <button
                 type="button"
-                aria-label="Update {p.name}"
-                title={p.blocked_reason ?? `Update to ${p.catalog_version}`}
+                aria-label={t('plugins.updateNamed', { name: p.name })}
+                title={p.blocked_reason ? messageForCode(p.blocked_reason_code, 'plugins.incompatible') : t('plugins.updateTo', { version: p.catalog_version ?? '?' })}
                 disabled={isBusy || !!p.blocked_reason}
                 onclick={() => run(p.id, api.updatePlugin)}
                 class="flex items-center gap-1 px-2.5 py-1 rounded-md bg-primary text-primary-foreground text-xs font-medium hover:bg-primary/90 disabled:opacity-50 transition-colors shrink-0"
               >
                 {#if isBusy}<LoaderCircle class="w-3 h-3 animate-spin" />{:else}<Download class="w-3 h-3" />{/if}
-                Update
+                {t("plugins.update")}
               </button>
             {/if}
             {#if p.origin === 'downloaded' && p.has_bundled}
               <button
                 type="button"
-                aria-label="Revert {p.name}"
-                title="Go back to the version bundled with *ARRgh"
+                aria-label={t('plugins.revertNamed', { name: p.name })}
+                title={t("plugins.revertHint")}
                 disabled={isBusy}
                 onclick={() => run(p.id, api.revertPlugin)}
                 class="flex items-center gap-1 px-2.5 py-1 rounded-md bg-muted border border-border text-xs font-medium text-foreground hover:bg-muted/70 disabled:opacity-50 transition-colors shrink-0"
               >
                 <RotateCcw class="w-3 h-3" />
-                Revert
+                {t("plugins.revert")}
               </button>
             {/if}
           </div>
           {#if p.update_available && p.blocked_reason}
-            <p class="text-xs text-muted-foreground mt-1">Can't update: {p.blocked_reason}</p>
+            <p class="text-xs text-muted-foreground mt-1">{t("plugins.blocked")} {messageForCode(p.blocked_reason_code, 'plugins.incompatible')}</p>
           {/if}
           {#if actionError?.id === p.id}
-            <p class="text-xs text-destructive mt-1">{actionError.message}</p>
+            <p class="text-xs text-destructive mt-1">{t(actionError.message)}</p>
           {/if}
         </div>
       {/each}

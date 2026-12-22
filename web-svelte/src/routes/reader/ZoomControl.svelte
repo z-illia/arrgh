@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from "../../lib/i18n.svelte"
   import { ZoomIn } from '@lucide/svelte'
   import Button from '../../lib/components/ui/Button.svelte'
 
@@ -10,7 +11,7 @@
 </script>
 
 <div class="relative">
-  <Button variant="ghost" size="icon" onclick={() => (open = !open)} title="Zoom">
+  <Button variant="ghost" size="icon" onclick={() => (open = !open)} title={t("reader.zoom")}>
     <ZoomIn class="w-4 h-4" />
   </Button>
   {#if open}

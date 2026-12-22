@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from "../../lib/i18n.svelte"
   import Button from '../../lib/components/ui/Button.svelte'
 
   const SIZES = [14, 16, 18, 21] as const
@@ -9,7 +10,7 @@
 </script>
 
 <div class="relative">
-  <Button variant="ghost" size="icon" onclick={() => (open = !open)} title="Font size" class="font-semibold text-sm">Aa</Button>
+  <Button variant="ghost" size="icon" onclick={() => (open = !open)} title={t("reader.fontSize")} class="font-semibold text-sm">Aa</Button>
   {#if open}
     <div class="fixed inset-0 z-10" onclick={() => (open = false)} role="presentation"></div>
     <div class="absolute right-0 top-full mt-1 z-20 flex gap-1 p-2 rounded-lg bg-card border border-border shadow-lg">

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from "../../lib/i18n.svelte"
   import { api } from '../../lib/api'
   import type { Title } from '../../lib/types'
   import { timeAgo } from './timeAgo'
@@ -34,7 +35,7 @@
       <p class="text-[11px] text-muted-foreground truncate">{manga.original_title}</p>
     {/if}
     {#if (manga.total_chapters ?? 0) > 0}
-      <p class="text-[11px] text-muted-foreground">Chapter {manga.total_chapters} available</p>
+      <p class="text-[11px] text-muted-foreground">{t('home.chapterAvailable', { number: manga.total_chapters ?? 0 })}</p>
     {/if}
     <p class="text-[11px] text-muted-foreground mt-0.5">{timeAgo(manga.updated_at)}</p>
   </div>

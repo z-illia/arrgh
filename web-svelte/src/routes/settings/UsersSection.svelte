@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { errorText, errorStatus } from '../../lib/apiErrors'
+  import { t } from "../../lib/i18n.svelte"
   import { LoaderCircle, ShieldCheck, Eye, Trash2 } from '@lucide/svelte'
   import { api, getUsername, type UserListItem } from '../../lib/api'
   import Button from '../../lib/components/ui/Button.svelte'
@@ -35,7 +37,7 @@
   async function handleCreate(e: SubmitEvent) {
     e.preventDefault()
     createError = ''
-    if (newPassword.length < 6) { createError = 'Password must be at least 6 characters.'; return }
+    if (newPassword.length < 6) { createError = t("common.shortPassword"); return }
     creating = true
     try {
       await api.createUser(newUsername.trim(), newPassword)
@@ -43,8 +45,7 @@
       newPassword = ''
       reload()
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : ''
-      createError = msg.includes('409') ? 'Username already taken.' : 'Failed to create user.'
+      createError = errorStatus(err) === 409 ? t('common.usernameTaken') : errorText(err, 'users.createFailed')
     } finally {
       creating = false
     }
@@ -65,7 +66,7 @@
 
           <button
             type="button"
-            title={user.role === 'admin' ? 'Admin — click to demote' : 'Member — click to promote'}
+            title={user.role === 'admin' ? t('users.demote') : t('users.promote')}
             onclick={() => !isSelf && handlePatch(user.id, { role: user.role === 'admin' ? 'member' : 'admin' })}
             disabled={isSelf}
             class={cn(
@@ -77,12 +78,12 @@
             )}
           >
             <ShieldCheck class="w-3 h-3" />
-            {user.role}
+            {t(user.role === 'admin' ? 'common.admin' : 'common.member')}
           </button>
 
           <button
             type="button"
-            title={user.allow_explicit ? 'Explicit allowed — click to revoke' : 'Explicit blocked — click to allow'}
+            title={user.allow_explicit ? t("users.explicitAllowed") : t("users.explicitBlocked")}
             onclick={() => handlePatch(user.id, { allow_explicit: !user.allow_explicit })}
             class={cn(
               'flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold transition-colors',
@@ -98,7 +99,7 @@
           {#if !isSelf}
             <button
               type="button"
-              title="Delete user"
+              title={t("users.delete")}
               onclick={() => handleDelete(user.id)}
               class="w-6 h-6 flex items-center justify-center rounded-md text-muted-foreground hover:text-destructive hover:bg-destructive/10 transition-colors"
             >
@@ -111,15 +112,15 @@
   {/if}
 
   <form onsubmit={handleCreate} class="space-y-2 pt-2 border-t border-border">
-    <p class="text-xs font-medium text-muted-foreground">Add member</p>
+    <p class="text-xs font-medium text-muted-foreground">{t("users.addMember")}</p>
     <div class="flex gap-2">
-      <Input placeholder="Username" bind:value={newUsername} required class="flex-1" />
-      <Input type="password" placeholder="Password" bind:value={newPassword} required class="flex-1" />
+      <Input placeholder={t("common.username")} bind:value={newUsername} required class="flex-1" />
+      <Input type="password" placeholder={t("common.password")} bind:value={newPassword} required class="flex-1" />
       <Button type="submit" size="sm" disabled={creating}>
         {#if creating}
           <LoaderCircle class="w-3.5 h-3.5 animate-spin" />
         {:else}
-          Add
+          {t("common.add")}
         {/if}
       </Button>
     </div>

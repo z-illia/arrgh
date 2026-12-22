@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from "../../lib/i18n.svelte"
   import { ChevronLeft, ChevronRight } from '@lucide/svelte'
   import Button from '../../lib/components/ui/Button.svelte'
   import { router } from '../../lib/router.svelte'
@@ -30,8 +31,8 @@
 
   const prevAction = $derived(atStart && prevChapter?.has_sources ? () => router.navigate(ROUTES.reader(prevChapter.id)) : atStart ? null : onPrevPage)
   const nextAction = $derived(atEnd && nextChapter?.has_sources ? () => router.navigate(ROUTES.reader(nextChapter.id)) : atEnd ? null : onNextPage)
-  const prevLabel = $derived(atStart && prevChapter ? 'Prev Ch.' : 'Prev')
-  const nextLabel = $derived(atEnd && nextChapter ? 'Next Ch.' : 'Next')
+  const prevLabel = $derived(atStart && prevChapter ? t("reader.prevChapter") : t("common.prev"))
+  const nextLabel = $derived(atEnd && nextChapter ? t("reader.nextChapter") : t("common.next"))
 </script>
 
 {#if mode === 'paged'}
@@ -39,7 +40,7 @@
     <Button variant="outline" size="sm" disabled={!prevAction} onclick={prevAction ?? undefined} class="gap-1">
       <ChevronLeft class="w-3 h-3" /> {prevLabel}
     </Button>
-    <span class="text-sm text-muted-foreground min-w-16 text-center">{page + 1} / {totalLabel}</span>
+    <span class="text-sm text-muted-foreground min-w-16 text-center">{t('common.pagePosition', { page: page + 1, total: totalLabel === '?' ? '?' : Number(totalLabel) })}</span>
     <Button variant="outline" size="sm" disabled={!nextAction} onclick={nextAction ?? undefined} class="gap-1">
       {nextLabel} <ChevronRight class="w-3 h-3" />
     </Button>
@@ -53,7 +54,7 @@
       onclick={() => prevChapter?.has_sources && router.navigate(ROUTES.reader(prevChapter.id))}
       class="gap-1"
     >
-      <ChevronLeft class="w-3 h-3" /> Prev Ch.
+      <ChevronLeft class="w-3 h-3" /> {t("reader.prevChapter")}
     </Button>
     <Button
       variant="outline"
@@ -62,7 +63,7 @@
       onclick={() => nextChapter?.has_sources && router.navigate(ROUTES.reader(nextChapter.id))}
       class="gap-1"
     >
-      Next Ch. <ChevronRight class="w-3 h-3" />
+      {t("reader.nextChapter")} <ChevronRight class="w-3 h-3" />
     </Button>
   </footer>
 {/if}

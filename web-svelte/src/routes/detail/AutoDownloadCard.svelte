@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from "../../lib/i18n.svelte"
   import { api } from '../../lib/api'
   import SettingSegmentCard from './SettingSegmentCard.svelte'
   import SegmentControl from './SegmentControl.svelte'
@@ -7,11 +8,11 @@
 
   // svelte-ignore state_referenced_locally
   let current = $state(value)
-  const options: { label: string; v: boolean | null }[] = [
-    { label: 'Global', v: null },
-    { label: 'Always', v: true },
-    { label: 'Never', v: false },
-  ]
+  const options: { label: string; v: boolean | null }[] = $derived([
+    { label: t('common.global'), v: null },
+    { label: t('common.always'), v: true },
+    { label: t('common.never'), v: false },
+  ])
 
   async function handleSelect(i: number) {
     const v = options[i].v
@@ -21,14 +22,14 @@
 
   const description = $derived(
     current === null
-      ? 'Follows the global auto-download setting.'
+      ? t("detail.autoDefault")
       : current
-        ? 'New chapters download automatically.'
-        : 'New chapters are never auto-downloaded.',
+        ? t("detail.autoOn")
+        : t("detail.autoOff"),
   )
 </script>
 
-<SettingSegmentCard label="Auto-download" {description}>
+<SettingSegmentCard label={t("detail.autoDownload")} {description}>
   <SegmentControl
     options={options.map((o) => o.label)}
     active={options.findIndex((o) => o.v === current)}

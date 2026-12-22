@@ -23,6 +23,7 @@ pub struct UserRow {
     pub created_at: String,
     pub role: String,
     pub allow_explicit: bool,
+    pub interface_language: Option<String>,
 }
 
 pub async fn count(pool: &SqlitePool) -> sqlx::Result<i64> {
@@ -41,7 +42,7 @@ pub async fn exists_by_username(pool: &SqlitePool, username: &str) -> sqlx::Resu
 
 pub async fn find_by_username(pool: &SqlitePool, username: &str) -> sqlx::Result<Option<UserRow>> {
     sqlx::query_as(
-        "SELECT id, username, password_hash, created_at, role, allow_explicit FROM users WHERE username = ?",
+        "SELECT id, username, password_hash, created_at, role, allow_explicit, interface_language FROM users WHERE username = ?",
     )
     .bind(username)
     .fetch_optional(pool)
@@ -50,7 +51,7 @@ pub async fn find_by_username(pool: &SqlitePool, username: &str) -> sqlx::Result
 
 pub async fn find_by_id(pool: &SqlitePool, id: &str) -> sqlx::Result<Option<UserRow>> {
     sqlx::query_as(
-        "SELECT id, username, password_hash, created_at, role, allow_explicit FROM users WHERE id = ?",
+        "SELECT id, username, password_hash, created_at, role, allow_explicit, interface_language FROM users WHERE id = ?",
     )
     .bind(id)
     .fetch_optional(pool)
@@ -59,7 +60,7 @@ pub async fn find_by_id(pool: &SqlitePool, id: &str) -> sqlx::Result<Option<User
 
 pub async fn list_ordered_by_created_at(pool: &SqlitePool) -> sqlx::Result<Vec<UserRow>> {
     sqlx::query_as(
-        "SELECT id, username, password_hash, created_at, role, allow_explicit FROM users ORDER BY created_at",
+        "SELECT id, username, password_hash, created_at, role, allow_explicit, interface_language FROM users ORDER BY created_at",
     )
     .fetch_all(pool)
     .await
@@ -72,9 +73,10 @@ pub async fn insert(
     password_hash: &str,
     role: &str,
     allow_explicit: bool,
+    interface_language: Option<&str>,
 ) -> sqlx::Result<()> {
     sqlx::query(
-        "INSERT INTO users (id, username, password_hash, created_at, role, allow_explicit) VALUES (?, ?, ?, ?, ?, ?)",
+        "INSERT INTO users (id, username, password_hash, created_at, role, allow_explicit, interface_language) VALUES (?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(id)
     .bind(username)
@@ -82,6 +84,7 @@ pub async fn insert(
     .bind(ef_timestamp_now())
     .bind(role)
     .bind(allow_explicit)
+    .bind(interface_language)
     .execute(pool)
     .await?;
     Ok(())
@@ -103,6 +106,19 @@ pub async fn update_allow_explicit(
 ) -> sqlx::Result<()> {
     sqlx::query("UPDATE users SET allow_explicit = ? WHERE id = ?")
         .bind(allow_explicit)
+        .bind(id)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+pub async fn update_interface_language(
+    pool: &SqlitePool,
+    id: &str,
+    language: &str,
+) -> sqlx::Result<()> {
+    sqlx::query("UPDATE users SET interface_language = ? WHERE id = ?")
+        .bind(language)
         .bind(id)
         .execute(pool)
         .await?;

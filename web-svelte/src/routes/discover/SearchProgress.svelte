@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { number, t } from "../../lib/i18n.svelte"
   import { Loader2 } from '@lucide/svelte'
   import Skeleton from '../../lib/components/ui/Skeleton.svelte'
   import { cn } from '../../lib/utils'
@@ -17,17 +18,17 @@
     isFetching?: boolean
   } = $props()
 
-  const TITLES: Record<string, string> = { empty: 'no results', error: 'error', timeout: 'timed out' }
+  const TITLES: Record<string, string> = { empty: "discover.statusEmpty", error: "discover.statusError", timeout: "discover.statusTimeout" }
 
-  const ISSUES: Record<SourceIssue, string> = {
-    challenge_redirect: 'The site redirected this request to an access check.',
-    access_challenge: 'The site returned an access check.',
-    sign_in_required: 'The site requires sign-in.',
-    access_denied: 'The site denied access.',
-    redirect_failed: 'The site returned an invalid or repeated redirect.',
-    timed_out: 'The source timed out.',
-    source_unavailable: 'The source could not complete the search.',
-  }
+  const ISSUES: Record<SourceIssue, string> = $derived({
+    challenge_redirect: t("discover.challengeRedirect"),
+    access_challenge: t("discover.accessChallenge"),
+    sign_in_required: t("discover.signInRequired"),
+    access_denied: t("discover.accessDenied"),
+    redirect_failed: t("discover.redirectFailed"),
+    timed_out: t("discover.timedOut"),
+    source_unavailable: t("discover.unavailable"),
+  })
   const statusOf = (key: string) => state.get(key)?.status ?? 'searching'
   const anySearching = $derived(isFetching || sources.some((s) => statusOf(s.key) === 'searching'))
   const failedSources = $derived(sources.filter(({ key }) => ['error', 'timeout'].includes(statusOf(key))))
@@ -43,7 +44,7 @@
       {#if anySearching}
         <Loader2 data-testid="search-spinner" class="w-3.5 h-3.5 animate-spin" />
       {/if}
-      {anySearching ? 'Searching sources…' : 'Results from…'}
+      {anySearching ? t("discover.searching") : t("discover.resultsFrom")}
     </p>
     <div class="flex flex-wrap gap-2">
       {#each sources as s (s.key)}
@@ -51,7 +52,7 @@
         {@const failed = status === 'error' || status === 'timeout'}
         <span
           data-testid={`source-pill-${s.key}`}
-          title={TITLES[status]}
+          title={TITLES[status] ? t(TITLES[status]) : undefined}
           class={cn(
             'flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition-all duration-300',
             status === 'searching' && 'border-primary/40 bg-primary/10 text-primary',
@@ -71,12 +72,12 @@
             )}
           ></span>
           {s.label}
-          {#if status === 'found'}<span class="opacity-70">· {state.get(s.key)?.count}</span>{/if}
+          {#if status === 'found'}<span class="opacity-70">· {number(state.get(s.key)?.count ?? 0)}</span>{/if}
         </span>
       {/each}
     </div>
     {#if failedSources.length}
-      <ul class="mt-3 space-y-1 text-xs text-amber-400" aria-label="Search source issues">
+      <ul class="mt-3 space-y-1 text-xs text-amber-400" aria-label={t("discover.sourceIssues")}>
         {#each failedSources as source (source.key)}
           <li><strong>{source.label}</strong> — {failureMessage(source.key)}</li>
         {/each}

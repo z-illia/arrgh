@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from "./i18n.svelte"
   import type { Snippet } from 'svelte'
   import { Home, BookOpen, Compass, Download, Settings, User, LogOut } from '@lucide/svelte'
   import { api, clearToken, getUsername, getRole, type VersionInfo } from './api'
@@ -14,13 +15,13 @@
   let version = $state<VersionInfo | null>(null)
   api.getVersion().then((v) => (version = v)).catch(() => {})
 
-  const NAV_ITEMS = [
-    { label: 'Home', icon: Home, path: ROUTES.home },
-    { label: 'Library', icon: BookOpen, path: ROUTES.library },
-    { label: 'Discover', icon: Compass, path: ROUTES.discover },
-    { label: 'Downloads', icon: Download, path: ROUTES.queue },
-    { label: 'Settings', icon: Settings, path: ROUTES.settings },
-  ]
+  const NAV_ITEMS = $derived([
+    { label: t("nav.home"), icon: Home, path: ROUTES.home },
+    { label: t("nav.library"), icon: BookOpen, path: ROUTES.library },
+    { label: t("nav.discover"), icon: Compass, path: ROUTES.discover },
+    { label: t("nav.downloads"), icon: Download, path: ROUTES.queue },
+    { label: t("nav.settings"), icon: Settings, path: ROUTES.settings },
+  ])
 
   function isActive(path: string) {
     return path === '/' ? router.path === '/' : router.path.startsWith(path)
@@ -32,50 +33,50 @@
   }
 </script>
 
-<div class="flex h-full bg-background">
-  <aside class="w-52 shrink-0 flex flex-col border-r border-border bg-card/80 backdrop-blur-xl">
-    <div class="px-5 pt-5 pb-4">
+<div class="flex h-full flex-col bg-background sm:flex-row">
+  <aside class="order-last shrink-0 border-t border-border bg-card/80 backdrop-blur-xl sm:order-first sm:flex sm:w-52 sm:flex-col sm:border-r sm:border-t-0">
+    <div class="hidden px-5 pt-5 pb-4 sm:block">
       <h1 class="text-base font-bold leading-none">*ARRgh</h1>
-      <p class="text-[11px] text-muted-foreground mt-1">Weeb Library</p>
+      <p class="text-[11px] text-muted-foreground mt-1">{t("nav.tagline")}</p>
     </div>
 
-    <nav class="flex-1 px-3 space-y-0.5">
+    <nav class="flex justify-around px-1 sm:block sm:flex-1 sm:space-y-0.5 sm:px-3">
       {#each NAV_ITEMS as item (item.path)}
         <button
           data-nav
           onclick={() => router.navigate(item.path)}
           class={cn(
-            'w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors text-left',
+            'flex min-w-0 flex-1 flex-col items-center gap-1 rounded-lg px-1 py-2 text-center text-[10px] font-medium transition-colors sm:w-full sm:flex-row sm:gap-3 sm:px-3 sm:py-2.5 sm:text-left sm:text-sm',
             isActive(item.path)
               ? 'bg-accent text-foreground'
               : 'text-muted-foreground hover:bg-accent/60 hover:text-foreground',
           )}
         >
           <item.icon class="w-[15px] h-[15px] shrink-0" />
-          <span class="flex-1">{item.label}</span>
+          <span class="max-w-full break-words sm:flex-1">{item.label}</span>
         </button>
       {/each}
     </nav>
 
-    <div>
+    <div class="hidden sm:block">
       <div class="flex items-center gap-2.5 border-border border-t border-b p-4">
         <div class="w-8 h-8 rounded-full bg-muted flex items-center justify-center shrink-0">
           <User class="w-4 h-4 text-muted-foreground" />
         </div>
         <div class="min-w-0 flex-1">
-          <p class="text-xs font-semibold truncate">{getUsername() ?? 'Self-Hosted'}</p>
+          <p class="text-xs font-semibold truncate">{getUsername() ?? t("nav.selfHosted")}</p>
           <p class="text-[10px] text-muted-foreground uppercase tracking-wide">
             {#if getRole() === 'admin'}
-              <span class="text-primary">Admin</span>
+              <span class="text-primary">{t("common.admin")}</span>
             {:else}
-              Member
+              {t("common.member")}
             {/if}
           </p>
         </div>
         <button
           onclick={logout}
           class="w-7 h-7 flex items-center justify-center rounded-md text-muted-foreground hover:text-foreground hover:bg-accent/60 transition-colors shrink-0"
-          title="Logout"
+          title={t("nav.logout")}
         >
           <LogOut class="w-3.5 h-3.5" />
         </button>
@@ -88,7 +89,7 @@
               target="_blank"
               rel="noopener noreferrer"
               class="block text-[10px] font-medium text-primary hover:text-primary/80 transition-colors text-center"
-              title={`v${version.latest} available`}
+              title={t("nav.updateAvailable", { version: version.latest })}
             >
               v{version.current} ↑
             </a>
@@ -100,7 +101,7 @@
     </div>
   </aside>
 
-  <div class="flex-1 flex flex-col min-w-0 overflow-hidden">
+  <div class="flex-1 flex flex-col min-h-0 min-w-0 overflow-hidden">
     {@render children()}
   </div>
 </div>

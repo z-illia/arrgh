@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { number, plural, t } from "../lib/i18n.svelte"
   import { ChevronRight, Library, LoaderCircle, AlignJustify, BookOpen } from '@lucide/svelte'
   import { api } from '../lib/api'
   import { router } from '../lib/router.svelte'
@@ -32,28 +33,28 @@
 </script>
 
 {#if !store.chapter}
-  <div class="flex items-center justify-center h-full text-muted-foreground">Loading…</div>
+  <div class="flex items-center justify-center h-full text-muted-foreground">{t("common.loading")}</div>
 {:else}
   {@const chapter = store.chapter}
   <div class="reader-page">
     <header class="relative z-10 flex items-center gap-2 px-4 py-3 border-b border-border bg-card/90 backdrop-blur shrink-0">
-      <Button variant="ghost" size="icon" onclick={() => router.navigate(ROUTES.title(chapter.title_id))} title="Back">
+      <Button variant="ghost" size="icon" onclick={() => router.navigate(ROUTES.title(chapter.title_id))} title={t("common.back")}>
         <ChevronRight class="w-4 h-4 rotate-180" />
       </Button>
-      <Button variant="ghost" size="icon" onclick={() => router.navigate(ROUTES.home)} title="Home">
+      <Button variant="ghost" size="icon" onclick={() => router.navigate(ROUTES.home)} title={t("nav.home")}>
         <Library class="w-4 h-4" />
       </Button>
       <p class="text-sm font-medium flex-1 truncate">
-        Ch. {chapter.number}{chapter.title ? ` — ${chapter.title}` : ''}
+        {t("common.chapterShort")} {number(chapter.number)}{chapter.title ? ` — ${chapter.title}` : ''}
       </p>
       {#if store.isNovel}
         <FontSizeControl size={fontSizePref.size} onApply={(s) => fontSizePref.apply(s)} />
       {:else}
         <span class="text-xs text-muted-foreground shrink-0 mr-1">
-          {store.effectiveMode === 'paged' ? `${store.page + 1} / ${store.totalLabel}` : store.totalLabel !== '?' ? `${store.totalLabel} pages` : ''}
+          {store.effectiveMode === 'paged' ? t('common.pagePosition', { page: store.page + 1, total: store.totalLabel === '?' ? '?' : Number(store.totalLabel) }) : store.totalLabel !== '?' ? plural('detail.pages', Number(store.totalLabel)) : ''}
         </span>
         <ZoomControl zoom={zoomPref.zoom} onApply={(z) => zoomPref.apply(z)} />
-        <Button variant="ghost" size="icon" onclick={() => store.toggleMode()} title={store.effectiveMode === 'paged' ? 'Switch to scroll' : 'Switch to paged'}>
+        <Button variant="ghost" size="icon" onclick={() => store.toggleMode()} title={store.effectiveMode === 'paged' ? t("reader.switchScroll") : t("reader.switchPaged")}>
           {#if store.effectiveMode === 'scroll'}
             <BookOpen class="w-4 h-4" />
           {:else}
@@ -68,13 +69,13 @@
     {#if store.chapterDownloading}
       <div class="flex flex-col items-center justify-center h-full gap-3 text-center px-6">
         <LoaderCircle class="w-8 h-8 animate-spin text-muted-foreground/60" />
-        <p class="text-muted-foreground text-sm">Downloading chapter…</p>
+        <p class="text-muted-foreground text-sm">{t("reader.downloading")}</p>
       </div>
     {:else if store.chapterUnavailable}
       <div class="flex flex-col items-center justify-center h-full gap-3 text-center px-6">
-        <p class="text-muted-foreground text-sm">Chapter unavailable.</p>
-        <p class="text-muted-foreground/60 text-xs">No source to download this chapter from, or the download failed.</p>
-        <button onclick={() => window.history.back()} class="mt-2 text-sm text-primary hover:underline">Go back</button>
+        <p class="text-muted-foreground text-sm">{t("reader.unavailable")}</p>
+        <p class="text-muted-foreground/60 text-xs">{t("reader.failed")}</p>
+        <button onclick={() => window.history.back()} class="mt-2 text-sm text-primary hover:underline">{t("reader.back")}</button>
       </div>
     {:else if store.isNovel}
       {#if store.novelContent != null}
@@ -86,12 +87,12 @@
         />
       {:else if store.novelError}
         <div class="flex flex-col items-center justify-center h-full gap-3 text-center px-6">
-          <p class="text-muted-foreground text-sm">Chapter not downloaded.</p>
-          <p class="text-muted-foreground/60 text-xs">Go back to the manga page and download this chapter first.</p>
-          <button onclick={() => window.history.back()} class="mt-2 text-sm text-primary hover:underline">Go back</button>
+          <p class="text-muted-foreground text-sm">{t("reader.notDownloaded")}</p>
+          <p class="text-muted-foreground/60 text-xs">{t("reader.downloadFirst")}</p>
+          <button onclick={() => window.history.back()} class="mt-2 text-sm text-primary hover:underline">{t("reader.back")}</button>
         </div>
       {:else}
-        <div class="flex items-center justify-center h-full text-muted-foreground">Loading…</div>
+        <div class="flex items-center justify-center h-full text-muted-foreground">{t("common.loading")}</div>
       {/if}
     {:else if store.effectiveMode === 'paged'}
       <!-- Click-to-advance handled here, not on the img — a click on the img bubbles up to this same handler. -->
@@ -103,7 +104,7 @@
         {/if}
         <img
           src={api.pageUrl(chapterId, store.page)}
-          alt={`Page ${store.page + 1}`}
+          alt={t('common.pageNumber', { number: store.page + 1 })}
           style={`max-width: ${zoomPref.zoom * 8}px`}
           onload={() => (imgLoading = false)}
           onerror={() => {

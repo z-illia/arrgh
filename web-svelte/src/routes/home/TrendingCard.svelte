@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { contentType, t } from "../../lib/i18n.svelte"
   import { api, type SearchResult } from '../../lib/api'
 
   let { result, badge, onClick }: { result: SearchResult; badge: string; onClick: () => void } = $props()
@@ -30,12 +31,12 @@
   </div>
   <div class="mt-2 px-0.5">
     <p class="text-sm font-semibold line-clamp-1">{result.title}</p>
-    <p class="text-[10px] text-muted-foreground mt-0.5 line-clamp-1">{result.author ?? result.content_type}</p>
+    <p class="text-[10px] text-muted-foreground mt-0.5 line-clamp-1">{result.author ?? contentType(result.content_type)}</p>
     {#if result.is_explicit}
       <span class="inline-flex items-center px-1.5 py-px rounded text-[10px] font-bold bg-red-500/15 text-red-400 mt-0.5">18+</span>
     {/if}
     {#if result.in_library}
-      <p class="text-[11px] text-primary mt-0.5 font-medium">In library</p>
+      <p class="text-[11px] text-primary mt-0.5 font-medium">{t("common.inLibrarySentence")}</p>
     {/if}
   </div>
 </div>

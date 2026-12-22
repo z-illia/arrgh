@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from "../../lib/i18n.svelte"
   import { LoaderCircle } from '@lucide/svelte'
   import { api } from '../../lib/api'
   import type { AppSettings } from '../../lib/types'
@@ -49,37 +50,37 @@
 
 <div class="space-y-5">
   <div class="space-y-1.5">
-    <p class="text-sm font-medium">Library path</p>
-    <p class="text-xs text-muted-foreground">Where manga files are stored on the server.</p>
+    <p class="text-sm font-medium">{t("settings.libraryPath")}</p>
+    <p class="text-xs text-muted-foreground">{t("setup.libraryHint")}</p>
     <Input bind:value={downloadDir} placeholder="./downloads" class="font-mono text-xs" />
   </div>
-  <SettingRow label="Download workers" hint="Concurrent chapter downloads (1–10)">
+  <SettingRow label={t("settings.downloadWorkers")} hint={t("settings.downloadWorkersHint")}>
     <NumberStepper value={workers} min={1} max={10} onChange={(n) => (workers = n)} />
   </SettingRow>
-  <SettingRow label="Sync interval" hint="Hours between library sync checks (1–24)">
+  <SettingRow label={t("settings.syncInterval")} hint={t("setup.intervalHint")}>
     <NumberStepper value={hours} min={1} max={24} onChange={(n) => (hours = n)} />
   </SettingRow>
-  <SettingRow label="Auto-download new chapters" hint="Queue downloads when new chapters appear">
-    <Toggle value={autoDownload} onChange={(v) => (autoDownload = v)} label="Auto-download new chapters" />
+  <SettingRow label={t("settings.autoDownload")} hint={t("settings.autoHint")}>
+    <Toggle value={autoDownload} onChange={(v) => (autoDownload = v)} label={t("settings.autoDownload")} />
   </SettingRow>
-  <SettingRow label="Default reader mode" hint="Can be overridden per manga">
+  <SettingRow label={t("settings.readerMode")} hint={t("settings.readerHint")}>
     <SegmentedControl
       value={readerMode}
-      options={[{ value: 'paged', label: 'Paged' }, { value: 'scroll', label: 'Scroll' }]}
+      options={[{ value: 'paged', label: t("common.paged") }, { value: 'scroll', label: t("common.scroll") }]}
       onChange={(v) => (readerMode = v as AppSettings['reader_mode'])}
     />
   </SettingRow>
   <div class="pt-2 space-y-2">
     <Button class="w-full" onclick={save} disabled={loading}>
       {#if loading}<LoaderCircle class="w-4 h-4 animate-spin mr-2" />{/if}
-      Save &amp; go to library
+      {t("setup.save")}
     </Button>
     <button
       type="button"
       class="w-full text-xs text-muted-foreground hover:text-foreground transition-colors py-1"
       onclick={onDone}
     >
-      Skip, use defaults
+      {t("setup.skip")}
     </button>
   </div>
 </div>

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { date, t } from "../../lib/i18n.svelte"
   import { api, type LogEntry } from '../../lib/api'
   import { cn } from '../../lib/utils'
 
@@ -42,7 +43,7 @@
 <div class="space-y-4">
   <div class="flex flex-wrap items-end gap-4">
     <div>
-      <p class="text-xs font-semibold uppercase tracking-widest text-muted-foreground mb-1.5">Capture Level</p>
+      <p class="text-xs font-semibold uppercase tracking-widest text-muted-foreground mb-1.5">{t("logs.capture")}</p>
       <div class="flex rounded-lg bg-muted p-0.5 gap-0.5">
         {#each LEVELS as l (l)}
           <button
@@ -60,7 +61,7 @@
     </div>
 
     <div>
-      <p class="text-xs font-semibold uppercase tracking-widest text-muted-foreground mb-1.5">Show</p>
+      <p class="text-xs font-semibold uppercase tracking-widest text-muted-foreground mb-1.5">{t("logs.show")}</p>
       <div class="flex rounded-lg bg-muted p-0.5 gap-0.5">
         {#each ['ALL', ...LEVELS] as l (l)}
           <button
@@ -80,16 +81,16 @@
 
   <div class="rounded-lg bg-muted border border-border overflow-auto h-[28rem] font-mono text-xs">
     {#if loading}
-      <p class="p-4 text-muted-foreground">Loading…</p>
+      <p class="p-4 text-muted-foreground">{t("common.loading")}</p>
     {:else if visible.length === 0}
-      <p class="p-4 text-muted-foreground">No entries.</p>
+      <p class="p-4 text-muted-foreground">{t("logs.empty")}</p>
     {:else}
       <table class="w-full">
         <tbody>
           {#each visible as e, i (i)}
             <tr class="border-b border-border/30 hover:bg-card/40">
               <td class="px-3 py-0.5 text-muted-foreground whitespace-nowrap">
-                {new Date(e.timestamp).toLocaleTimeString()}
+                {date(e.timestamp, { timeStyle: 'medium' })}
               </td>
               <td class={cn('px-2 py-0.5 font-bold w-14 shrink-0', LEVEL_COLORS[e.level as Level] ?? '')}>
                 {e.level}
@@ -108,6 +109,6 @@
   </div>
 
   <p class="text-xs text-muted-foreground">
-    {visible.length} entries · refreshes every 3s · set <span class="font-mono">LOG_LEVEL</span> env var to change stdout level
+    {t('logs.footer', { count: visible.length, variable: 'LOG_LEVEL' })}
   </p>
 </div>

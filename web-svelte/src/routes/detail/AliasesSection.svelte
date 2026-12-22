@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from "../../lib/i18n.svelte"
   import { X } from '@lucide/svelte'
 
   let {
@@ -19,7 +20,7 @@
 </script>
 
 <div class="rounded-lg bg-card border border-border p-4 space-y-3">
-  <p class="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">Also search as…</p>
+  <p class="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">{t("alias.searchAs")}</p>
   {#if aliases.length > 0}
     <ul class="flex flex-wrap gap-2">
       {#each aliases as alias (alias)}
@@ -28,7 +29,7 @@
           <button
             onclick={() => onRemove(alias)}
             disabled={pending}
-            aria-label={`Remove alias ${alias}`}
+            aria-label={t('alias.remove', { name: alias })}
             class="text-muted-foreground hover:text-foreground transition-colors"
           >
             <X class="w-3 h-3" />
@@ -44,7 +45,7 @@
       onkeydown={(e) => {
         if (e.key === 'Enter') submit()
       }}
-      placeholder="Alternate title a source might use…"
+      placeholder={t("alias.placeholder")}
       class="flex-1 bg-muted border border-transparent focus:border-ring rounded-md px-3 py-1.5 text-xs outline-none transition-colors"
     />
     <button
@@ -52,10 +53,10 @@
       disabled={pending || !draft.trim()}
       class="px-3 py-1.5 rounded-md bg-primary text-primary-foreground text-xs font-semibold hover:opacity-90 transition-opacity disabled:opacity-50"
     >
-      Add
+      {t("common.add")}
     </button>
   </div>
   <p class="text-[10px] text-muted-foreground leading-relaxed">
-    Adding an alias searches unlinked sources for this title under its alternate names.
+    {t("alias.addHint")}
   </p>
 </div>

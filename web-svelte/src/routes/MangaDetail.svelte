@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { date, number, plural, statusText, t } from "../lib/i18n.svelte"
   import {
     Download,
     RefreshCw,
@@ -58,16 +59,16 @@
   }
 
   async function removeAndDeleteFiles() {
-    if (!window.confirm('Delete all downloaded files for this manga? This cannot be undone.')) return
+    if (!window.confirm(t("detail.deleteConfirm"))) return
     await api.removeTitle(id, true)
     router.navigate(ROUTES.library)
   }
 
   const statsCards = $derived([
-    { label: 'Total', value: store.total > 0 ? `${store.total} ch` : '—' },
-    { label: 'Downloaded', value: store.downloaded > 0 ? `${store.downloaded} ch` : '—', highlight: store.downloaded > 0 },
-    { label: 'Source', value: store.manga ? (store.manga.is_local ? 'local' : 'remote') : '—' },
-    { label: 'Year', value: store.manga?.year ? String(store.manga.year) : '—' },
+    { label: t("common.total"), value: store.total > 0 ? t('common.chapterShortCount', { count: store.total }) : '—' },
+    { label: t("common.downloaded"), value: store.downloaded > 0 ? t('common.chapterShortCount', { count: store.downloaded }) : '—', highlight: store.downloaded > 0 },
+    { label: t("common.source"), value: store.manga ? (store.manga.is_local ? t("common.local") : t("common.remote")) : '—' },
+    { label: t("common.year"), value: store.manga?.year ? number(store.manga.year, { useGrouping: false }) : '—' },
   ])
 </script>
 
@@ -109,11 +110,11 @@
               <span class="font-medium text-foreground/90">{manga.author}</span>
               <span class="opacity-40">•</span>
             {/if}
-            <span class="capitalize">{manga.status}</span>
+            <span class="capitalize">{statusText(manga.status)}</span>
             {#if store.isSyncing}
               <span class="opacity-40">•</span>
               <span class="flex items-center gap-1 text-primary text-xs">
-                <LoaderCircle class="w-3 h-3 animate-spin" /> Syncing…
+                <LoaderCircle class="w-3 h-3 animate-spin" /> {t("detail.syncing")}
               </span>
             {/if}
           </div>
@@ -131,7 +132,7 @@
                 {:else}
                   <Download class="w-3.5 h-3.5 fill-current" />
                 {/if}
-                {store.readCount > 0 ? `Resume Ch. ${resumeChapter.number}` : `Start Ch. ${resumeChapter.number}`}
+                {store.readCount > 0 ? t('detail.resume', { number: resumeChapter.number }) : t('detail.start', { number: resumeChapter.number })}
               </Button>
             {/if}
             {#if store.isRemoteSource && store.streamable > 0}
@@ -142,11 +143,11 @@
                 class="gap-2"
               >
                 <Download class="w-3.5 h-3.5" />
-                Download All
+                {t("detail.downloadAll")}
               </Button>
             {/if}
             {#if store.isRemoteSource}
-              <Button variant="outline" size="icon" onclick={() => store.sync()} disabled={store.syncPending || store.isSyncing} title="Sync chapters">
+              <Button variant="outline" size="icon" onclick={() => store.sync()} disabled={store.syncPending || store.isSyncing} title={t("detail.sync")}>
                 <RefreshCw class={cn('w-4 h-4', (store.syncPending || store.isSyncing) && 'animate-spin')} />
               </Button>
             {/if}
@@ -155,7 +156,7 @@
                 size="icon"
                 onclick={() => store.refreshMetadata()}
                 disabled={store.refreshMetaPending}
-                title="Source match failed — click to refresh metadata and retry"
+                title={t("detail.sourceFailed")}
                 class="bg-amber-500 hover:bg-amber-600 text-white border-0"
               >
                 {#if store.refreshMetaPending}
@@ -166,17 +167,17 @@
               </Button>
             {/if}
             <div class="relative" bind:this={removeMenuRef}>
-              <Button variant="outline" size="icon" onclick={() => (store.showRemoveMenu = !store.showRemoveMenu)} title="Remove">
+              <Button variant="outline" size="icon" onclick={() => (store.showRemoveMenu = !store.showRemoveMenu)} title={t("common.remove")}>
                 <Trash2 class="w-4 h-4 text-destructive" />
               </Button>
               {#if store.showRemoveMenu}
                 <div class="absolute right-0 top-full mt-1 w-56 rounded-lg border border-border bg-card shadow-lg z-50 overflow-hidden">
                   <button class="w-full text-left px-4 py-2.5 text-sm hover:bg-accent/60 transition-colors" onclick={removeFromLibrary}>
-                    Remove from library
+                    {t("detail.removeFromLibrary")}
                   </button>
                   {#if isAdmin()}
                     <button class="w-full text-left px-4 py-2.5 text-sm text-destructive hover:bg-destructive/10 transition-colors" onclick={removeAndDeleteFiles}>
-                      Remove + delete files
+                      {t("common.deleteFiles")}
                     </button>
                   {/if}
                 </div>
@@ -194,7 +195,7 @@
         {#if store.manga?.description}
           <section>
             <button class="flex items-center gap-1.5 w-full text-left group" onclick={() => (synopsisOpen = !synopsisOpen)}>
-              <SectionHeading>Synopsis</SectionHeading>
+              <SectionHeading>{t("detail.synopsis")}</SectionHeading>
               <ChevronDown class={cn('w-3.5 h-3.5 text-muted-foreground transition-transform shrink-0', synopsisOpen && 'rotate-180')} />
             </button>
             {#if synopsisOpen}
@@ -208,7 +209,7 @@
         {#if store.manga}
           <section>
             <button class="flex items-center gap-1.5 w-full text-left group" onclick={() => (aliasesOpen = !aliasesOpen)}>
-              <SectionHeading>Aliases</SectionHeading>
+              <SectionHeading>{t("detail.aliases")}</SectionHeading>
               <ChevronDown class={cn('w-3.5 h-3.5 text-muted-foreground transition-transform shrink-0', aliasesOpen && 'rotate-180')} />
             </button>
             {#if aliasesOpen}
@@ -239,7 +240,7 @@
             <button class="flex items-center gap-1.5 w-full text-left" onclick={() => (syncLogOpen = !syncLogOpen)}>
               <SectionHeading>
                 <Terminal class="w-3.5 h-3.5 inline-block mr-1.5 opacity-60" />
-                Last Sync
+                {t("detail.lastSync")}
                 {#if store.isSyncing}<LoaderCircle class="w-3 h-3 animate-spin inline-block ml-2 text-primary" />{/if}
               </SectionHeading>
               <ChevronDown class={cn('w-3.5 h-3.5 text-muted-foreground transition-transform shrink-0', syncLogOpen && 'rotate-180')} />
@@ -250,7 +251,7 @@
                   {#each store.syncLog as entry (entry.id)}
                     <div class="flex items-start gap-2 text-xs font-mono">
                       <span class="text-muted-foreground/40 shrink-0 text-[10px] mt-px">
-                        {new Date(entry.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
+                        {date(entry.created_at, { timeStyle: 'medium' })}
                       </span>
                       <span class="text-foreground/80 break-all">{entry.message}</span>
                     </div>
@@ -264,10 +265,10 @@
         <section>
           <div class="flex items-center justify-between gap-3 flex-wrap">
             <SectionHeading>
-              Chapters
+              {t("common.chapters")}
               {#if store.total > 0}
                 <span class="ml-1.5 text-xs font-normal normal-case tracking-normal text-muted-foreground/50">
-                  {store.filteredChapters.length !== store.total ? `${store.filteredChapters.length} / ${store.total}` : `(${store.total})`}
+                  {store.filteredChapters.length !== store.total ? t('common.pagePosition', { page: store.filteredChapters.length, total: store.total }) : `(${number(store.total)})`}
                 </span>
               {/if}
             </SectionHeading>
@@ -286,7 +287,7 @@
                         store.filterMode === mode ? 'bg-card text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground',
                       )}
                     >
-                      {mode === 'not_downloaded' ? 'Not Downloaded' : mode === 'downloaded' ? 'Downloaded' : 'All'}
+                      {mode === 'not_downloaded' ? t("common.notDownloaded") : mode === 'downloaded' ? t("common.downloaded") : t("common.all")}
                     </button>
                   {/each}
                 </div>
@@ -295,7 +296,7 @@
                   class="flex items-center gap-1 px-2 py-1.5 rounded-lg bg-muted hover:bg-accent text-muted-foreground hover:text-foreground transition-colors text-[11px] font-medium"
                 >
                   {#if store.sortDir === 'desc'}<ArrowDown class="w-3.5 h-3.5" />{:else}<ArrowUp class="w-3.5 h-3.5" />{/if}
-                  {store.sortDir === 'desc' ? 'Newest' : 'Oldest'}
+                  {store.sortDir === 'desc' ? t("common.newest") : t("common.oldest")}
                 </button>
               </div>
             {/if}
@@ -306,9 +307,9 @@
               <div class="flex items-center gap-2 text-xs text-primary">
                 <LoaderCircle class="w-3.5 h-3.5 animate-spin shrink-0" />
                 <span>
-                  {#if store.activeCount > 0}{store.activeCount} downloading{/if}
+                  {#if store.activeCount > 0}{t('detail.downloadingCount', { count: store.activeCount })}{/if}
                   {#if store.activeCount > 0 && store.pendingCount > 0}&nbsp;·{/if}
-                  {#if store.pendingCount > 0}{store.pendingCount} queued{/if}
+                  {#if store.pendingCount > 0}{t('detail.queuedCount', { count: store.pendingCount })}{/if}
                 </span>
               </div>
               <button
@@ -317,7 +318,7 @@
                 class="flex items-center gap-1 text-[11px] font-medium text-primary/70 hover:text-destructive transition-colors"
               >
                 <X class="w-3 h-3" />
-                Cancel all
+                {t("common.cancelAll")}
               </button>
             </div>
           {/if}
@@ -351,7 +352,7 @@
                   onclick={() => (store.showAll = !store.showAll)}
                   class="mt-3 w-full text-sm text-muted-foreground hover:text-foreground transition-colors py-2 flex items-center justify-center gap-1.5"
                 >
-                  {store.showAll ? 'Show less' : `View all ${store.filteredChapters.length} chapters`}
+                  {store.showAll ? t("detail.showLess") : plural('detail.viewAllChapters', store.filteredChapters.length)}
                   <ChevronDown class={cn('w-4 h-4 transition-transform', store.showAll && 'rotate-180')} />
                 </button>
               {/if}
@@ -364,13 +365,13 @@
         {#if store.total > 0}
           <div class="rounded-lg bg-card border border-border p-4 space-y-3">
             <div class="flex items-center justify-between">
-              <span class="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">Reading Progress</span>
-              <span class="text-sm font-bold">{store.readPct}%</span>
+              <span class="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">{t("detail.progress")}</span>
+              <span class="text-sm font-bold">{number(store.readPct / 100, { style: 'percent' })}</span>
             </div>
             <div class="h-1.5 rounded-full bg-muted overflow-hidden">
               <div class="h-full bg-primary rounded-full transition-all" style={`width: ${store.readPct}%`}></div>
             </div>
-            <p class="text-[11px] text-muted-foreground">Chapter {store.readCount} of {store.total} completed</p>
+            <p class="text-[11px] text-muted-foreground">{t('detail.completeCount', { read: store.readCount, total: store.total })}</p>
           </div>
         {/if}
 
@@ -384,15 +385,15 @@
             {/each}
             {#if store.activeCount > 0 || store.pendingCount > 0}
               <div class="p-3">
-                <p class="text-[10px] text-muted-foreground uppercase tracking-wider">Downloading</p>
+                <p class="text-[10px] text-muted-foreground uppercase tracking-wider">{t("common.downloading")}</p>
                 <p class="text-sm font-semibold mt-0.5 text-primary flex items-center gap-1">
-                  <LoaderCircle class="w-3 h-3 animate-spin shrink-0" />{store.activeCount} ch
+                  <LoaderCircle class="w-3 h-3 animate-spin shrink-0" />{t('common.chapterShortCount', { count: store.activeCount })}
                 </p>
               </div>
               <div class="p-3">
-                <p class="text-[10px] text-muted-foreground uppercase tracking-wider">Queued</p>
+                <p class="text-[10px] text-muted-foreground uppercase tracking-wider">{t("common.queued")}</p>
                 <p class="text-sm font-semibold mt-0.5 text-muted-foreground flex items-center gap-1">
-                  <Download class="w-3 h-3 shrink-0" />{store.pendingCount} ch
+                  <Download class="w-3 h-3 shrink-0" />{t('common.chapterShortCount', { count: store.pendingCount })}
                 </p>
               </div>
             {/if}
@@ -424,7 +425,7 @@
 
         {#if store.manga?.author}
           <div class="rounded-lg bg-card border border-border p-4">
-            <p class="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground mb-1.5">Author</p>
+            <p class="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground mb-1.5">{t("common.author")}</p>
             <p class="text-sm font-medium">{store.manga.author}</p>
           </div>
         {/if}

@@ -1,14 +1,15 @@
 <script lang="ts">
+  import { t } from "../../lib/i18n.svelte"
   import { ChevronDown } from '@lucide/svelte'
   import Button from '../../lib/components/ui/Button.svelte'
   import type { SortOption } from '../../lib/library.svelte'
 
-  const SORT_LABELS: Record<SortOption, string> = {
-    recent: 'Recently Added',
-    title_asc: 'A → Z',
-    title_desc: 'Z → A',
-    year: 'Year',
-  }
+  const SORT_LABELS: Record<SortOption, string> = $derived({
+    recent: t("library.sortRecent"),
+    title_asc: t('library.sortAscending'),
+    title_desc: t('library.sortDescending'),
+    year: t("common.year"),
+  })
 
   let { value, onChange }: { value: SortOption; onChange: (v: SortOption) => void } = $props()
 
@@ -27,7 +28,7 @@
 
 <div bind:this={ref} class="relative">
   <Button variant="outline" size="sm" class="gap-1.5 text-xs" onclick={() => (open = !open)}>
-    <span class="text-muted-foreground">Sort by:</span>
+    <span class="text-muted-foreground">{t("library.sort")}</span>
     {SORT_LABELS[value]}
     <ChevronDown class={`w-3 h-3 text-muted-foreground transition-transform ${open ? 'rotate-180' : ''}`} />
   </Button>

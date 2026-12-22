@@ -1,3 +1,4 @@
+import { ApiError } from './apiErrors'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('./api', () => ({
@@ -125,10 +126,10 @@ describe('DiscoverStore', () => {
   })
 
   it('sets addError when addTitle throws', async () => {
-    vi.mocked(api.addTitle).mockRejectedValue(new Error('Not found'))
+    vi.mocked(api.addTitle).mockRejectedValue(new ApiError(404, 'not_found'))
     const { store, cleanup } = createStore()
     await store.handleAdd(mockResult as never)
-    expect(store.addError).toBe('Not found')
+    expect(store.addError).toBe('The requested item was not found.')
     cleanup()
   })
 

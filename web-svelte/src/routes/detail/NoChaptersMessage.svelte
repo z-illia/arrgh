@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from "../../lib/i18n.svelte"
   import { RefreshCw } from '@lucide/svelte'
 
   let {
@@ -18,17 +19,17 @@
 
 {#if isSyncing || isPending}
   <p class="text-sm text-muted-foreground py-4 flex items-center gap-2">
-    <RefreshCw class="w-3.5 h-3.5 animate-spin" /> Fetching chapters…
+    <RefreshCw class="w-3.5 h-3.5 animate-spin" /> {t("detail.fetchChapters")}
   </p>
 {:else if hasSyncWarnings}
   <p class="text-sm text-muted-foreground py-4">
-    No sources found for this title — none of the available plugins carry it.
+    {t("detail.noSources")}
     {#if isRemoteSource}
-      <button onclick={onSync} class="underline hover:text-foreground">Retry.</button>
+      <button onclick={onSync} class="underline hover:text-foreground">{t("common.retryLink")}</button>
     {/if}
   </p>
 {:else}
   <p class="text-sm text-muted-foreground py-4">
-    No chapters.{#if isRemoteSource}<button onclick={onSync} class="underline hover:text-foreground ml-1">Sync.</button>{/if}
+    {t("detail.noChapters")}{#if isRemoteSource}<button onclick={onSync} class="underline hover:text-foreground ml-1">{t("detail.syncLink")}</button>{/if}
   </p>
 {/if}

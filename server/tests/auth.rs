@@ -584,3 +584,49 @@ async fn delete_user_forbidden_for_member() {
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
 }
+
+#[tokio::test]
+async fn interface_language_is_per_account_and_persisted_across_login() {
+    let state = common::build_state().await;
+    let ukrainian = common::seed_user(&state, "uk-reader", "member", false).await;
+    let english = common::seed_user(&state, "en-reader", "member", false).await;
+    let token = common::token_for(&ukrainian);
+    let other_token = common::token_for(&english);
+    let app = arrgh_server::api::router(state);
+
+    let (status, body) = send(
+        &app,
+        "PATCH",
+        "/api/auth/me",
+        Some(&token),
+        Some(json!({"interface_language":"uk"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["interface_language"], "uk");
+
+    let (status, invalid) = send(
+        &app,
+        "PATCH",
+        "/api/auth/me",
+        Some(&token),
+        Some(json!({"interface_language":"fr"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(invalid["code"], "invalid_interface_language");
+
+    let (_, other) = send(&app, "GET", "/api/auth/me", Some(&other_token), None).await;
+    assert!(other["interface_language"].is_null());
+
+    let (status, login) = send(
+        &app,
+        "POST",
+        "/api/auth/login",
+        None,
+        Some(json!({"username":"uk-reader","password":"password123"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(login["interface_language"], "uk");
+}

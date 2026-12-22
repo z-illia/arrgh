@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from "../../lib/i18n.svelte"
   import { Check } from '@lucide/svelte'
   import Button from '../../lib/components/ui/Button.svelte'
   import Input from '../../lib/components/ui/Input.svelte'
@@ -15,8 +16,8 @@
 </script>
 
 <section class="space-y-3">
-  <h2 class="text-xs font-semibold uppercase tracking-widest text-muted-foreground">Server URL</h2>
-  <p class="text-xs text-muted-foreground">Leave blank when the UI is served directly from *ARRgh.</p>
+  <h2 class="text-xs font-semibold uppercase tracking-widest text-muted-foreground">{t("settings.serverUrl")}</h2>
+  <p class="text-xs text-muted-foreground">{t("settings.serverHint")}</p>
   <Input
     bind:value={url}
     placeholder="http://192.168.1.x:8282"
@@ -27,6 +28,6 @@
     {#if saved}
       <Check class="w-3.5 h-3.5" />
     {/if}
-    {saved ? 'Saved' : 'Save'}
+    {saved ? t("common.saved") : t("common.save")}
   </Button>
 </section>

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from "../../lib/i18n.svelte"
   import { api } from '../../lib/api'
 
   let { mangaId, value, onSaved }: { mangaId: string; value: string | null; onSaved: () => void } = $props()
@@ -18,7 +19,7 @@
 </script>
 
 <div class="rounded-lg bg-card border border-border p-4 space-y-3">
-  <p class="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">Cover URL</p>
+  <p class="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">{t("detail.coverUrl")}</p>
   <div class="flex gap-2">
     <input
       type="text"
@@ -35,7 +36,7 @@
         disabled={saving}
         class="px-3 py-1.5 rounded-md bg-primary text-primary-foreground text-xs font-semibold hover:opacity-90 transition-opacity"
       >
-        Save
+        {t("common.save")}
       </button>
     {/if}
     {#if !isDirty && value}
@@ -46,9 +47,9 @@
         }}
         class="px-3 py-1.5 rounded-md bg-muted border border-border text-xs text-muted-foreground hover:text-foreground transition-colors"
       >
-        Reset
+        {t("common.reset")}
       </button>
     {/if}
   </div>
-  <p class="text-[10px] text-muted-foreground leading-relaxed">Override cover with any direct image URL.</p>
+  <p class="text-[10px] text-muted-foreground leading-relaxed">{t("detail.coverHint")}</p>
 </div>

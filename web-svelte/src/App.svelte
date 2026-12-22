@@ -1,4 +1,7 @@
 <script lang="ts">
+  import { onMount } from 'svelte'
+  import { api, getToken } from './lib/api'
+  import { applyAccountLocale, i18n } from './lib/i18n.svelte'
   import { router, matchPath } from './lib/router.svelte'
   import { ROUTES } from './lib/routes'
   import AppShell from './lib/AppShell.svelte'
@@ -11,6 +14,17 @@
   import Setup from './routes/Setup.svelte'
   import MangaDetail from './routes/MangaDetail.svelte'
   import Reader from './routes/Reader.svelte'
+
+  $effect(() => { document.documentElement.lang = i18n.locale })
+  onMount(() => {
+    const token = getToken()
+    const initialLocale = i18n.locale
+    if (token) void api.me().then((user) => {
+      if (getToken() === token && i18n.locale === initialLocale) applyAccountLocale(user.interface_language)
+    }).catch(() => {})
+    window.addEventListener('arrgh:unauthorized', onUnauthorized)
+    return () => window.removeEventListener('arrgh:unauthorized', onUnauthorized)
+  })
 
   const routeTable = [
     { pattern: ROUTES.home, component: Home, shell: true },
@@ -27,8 +41,6 @@
   function onUnauthorized() {
     router.navigate(ROUTES.login, { replace: true })
   }
-  window.addEventListener('arrgh:unauthorized', onUnauthorized)
-
   const match = $derived.by(() => {
     for (const route of routeTable) {
       const params = matchPath(route.pattern, router.path)

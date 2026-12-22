@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { statusText, t } from "../../lib/i18n.svelte"
   import { X, CheckCircle2, Plus, LoaderCircle } from '@lucide/svelte'
   import { api, type SearchResult } from '../../lib/api'
   import Button from '../../lib/components/ui/Button.svelte'
@@ -67,7 +68,7 @@
       <div class="flex items-center gap-3 flex-wrap">
         {#if result.status && result.status !== 'unknown'}
           <span class="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-primary/15 text-primary border border-primary/20">
-            {result.status}
+            {statusText(result.status)}
           </span>
         {/if}
         {#if result.author}
@@ -75,7 +76,7 @@
         {/if}
         {#if result.in_library}
           <span class="flex items-center gap-1 text-[11px] font-semibold text-emerald-400">
-            <CheckCircle2 class="w-3.5 h-3.5" /> In library
+            <CheckCircle2 class="w-3.5 h-3.5" /> {t("common.inLibrarySentence")}
           </span>
         {/if}
       </div>
@@ -83,7 +84,7 @@
       {#if result.description}
         <p class="text-sm text-muted-foreground leading-relaxed line-clamp-4">{result.description}</p>
       {:else}
-        <p class="text-sm text-muted-foreground italic">No description available.</p>
+        <p class="text-sm text-muted-foreground italic">{t("common.descriptionMissing")}</p>
       {/if}
 
       {#if tags.length > 0}
@@ -98,17 +99,17 @@
 
       <div class="flex gap-2 pt-1">
         {#if result.in_library && result.library_id}
-          <Button class="flex-1" onclick={() => onViewDetails(result.library_id as string)}>View Details</Button>
+          <Button class="flex-1" onclick={() => onViewDetails(result.library_id as string)}>{t("home.viewDetails")}</Button>
         {:else}
           <Button class="flex-1" onclick={handleAdd} disabled={addPending}>
             {#if addPending}
-              <LoaderCircle class="w-4 h-4 mr-2 animate-spin" /> Adding…
+              <LoaderCircle class="w-4 h-4 mr-2 animate-spin" /> {t("home.adding")}
             {:else}
-              <Plus class="w-4 h-4 mr-2" /> Add to Library
+              <Plus class="w-4 h-4 mr-2" /> {t("home.addToLibrary")}
             {/if}
           </Button>
         {/if}
-        <Button variant="outline" onclick={onClose} class="px-4">Close</Button>
+        <Button variant="outline" onclick={onClose} class="px-4">{t("common.close")}</Button>
       </div>
     </div>
   </div>

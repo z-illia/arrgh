@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { number, statusText, t } from "../../lib/i18n.svelte"
   import { Check, Plus } from '@lucide/svelte'
   import { api, type SearchResult } from '../../lib/api'
   import Button from '../../lib/components/ui/Button.svelte'
@@ -50,22 +51,22 @@
         <span class="inline-flex items-center px-1.5 py-px rounded text-[10px] font-bold bg-red-500/15 text-red-400">18+</span>
       {/if}
       {#if result.status && result.status !== 'unknown'}
-        <Badge variant="secondary" class="capitalize text-xs">{result.status}</Badge>
+        <Badge variant="secondary" class="capitalize text-xs">{statusText(result.status)}</Badge>
       {/if}
       {#if result.via_source}
         <span
           data-testid="via-source-badge"
           class="inline-flex items-center px-1.5 py-px rounded text-[10px] font-bold bg-muted text-muted-foreground"
-          title="Found by searching {result.source_label ?? result.source} directly"
+          title={t('discover.directHint', { source: result.source_label ?? result.source })}
         >
-          Found via source
+          {t("discover.direct")}
         </span>
       {/if}
       {#if result.author}
         <span class="text-xs text-muted-foreground">{result.author}</span>
       {/if}
       {#if result.year}
-        <span class="text-xs text-muted-foreground">{result.year}</span>
+        <span class="text-xs text-muted-foreground">{number(result.year, { useGrouping: false })}</span>
       {/if}
     </div>
 
@@ -79,14 +80,14 @@
     {#if inLibrary}
       <Button size="sm" variant="secondary" onclick={() => libraryId && onView(libraryId)} class="gap-1">
         <Check class="w-3 h-3" />
-        In Library
+        {t("common.inLibrary")}
       </Button>
     {:else}
       <Button size="sm" onclick={onAdd} disabled={isAdding} class="gap-1">
         {#if isAdding}
           …
         {:else}
-          <Plus class="w-3 h-3" /> Add
+          <Plus class="w-3 h-3" /> {t("common.add")}
         {/if}
       </Button>
     {/if}

@@ -80,9 +80,9 @@ describe('MangaCard', () => {
     expect(screen.queryByText('Remove title?')).toBeNull()
   })
 
-  it('shows Building overlay when syncing', () => {
+  it('shows localized syncing overlay', () => {
     render(MangaCard, baseProps({ manga: makeManga({ sync_status: 'syncing' }) }))
-    expect(screen.getByText('Building…')).toBeInTheDocument()
+    expect(screen.getByText('Syncing…')).toBeInTheDocument()
   })
 
   it('uses cover_url directly when it starts with http', () => {

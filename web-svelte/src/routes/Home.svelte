@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { plural, t } from "../lib/i18n.svelte"
   import { Plus } from '@lucide/svelte'
   import Button from '../lib/components/ui/Button.svelte'
   import { router } from '../lib/router.svelte'
@@ -34,12 +35,12 @@
 
       {#if store.items.length === 0}
         <div class="flex flex-col items-center justify-center py-24 gap-4">
-          <Button onclick={() => router.navigate(ROUTES.discover)}>Discover</Button>
+          <Button onclick={() => router.navigate(ROUTES.discover)}>{t("nav.discover")}</Button>
         </div>
       {:else}
         {#if store.continueItems.length > 0}
           <section class="mt-8 px-6 space-y-4">
-            <h2 class="text-xl font-bold">Continue Reading</h2>
+            <h2 class="text-xl font-bold">{t("home.continue")}</h2>
             <div class="flex gap-4 overflow-x-auto pb-2 -mx-6 px-6 [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none]">
               {#each store.continueItems as item (item.chapter_id)}
                 <ContinueCard
@@ -54,12 +55,12 @@
 
         <section class="mt-8 px-6 space-y-4">
           <div class="flex items-center justify-between">
-            <h2 class="text-xl font-bold">My Library</h2>
+            <h2 class="text-xl font-bold">{t("home.myLibrary")}</h2>
             <button
               onclick={() => router.navigate(ROUTES.library)}
               class="text-sm text-primary hover:opacity-80 transition-opacity font-medium"
             >
-              View All
+              {t("common.viewAll")}
             </button>
           </div>
           <div class="flex gap-4 overflow-x-auto pb-2 -mx-6 px-6 [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none]">
@@ -72,8 +73,8 @@
         {#if store.newReleases.length > 0}
           <section class="mt-8 px-6 space-y-4">
             <div class="flex items-center justify-between">
-              <h2 class="text-xl font-bold">New Releases</h2>
-              <span class="text-xs text-muted-foreground">{store.newReleases.length} new</span>
+              <h2 class="text-xl font-bold">{t("home.newReleases")}</h2>
+              <span class="text-xs text-muted-foreground">{plural("home.newChapters", store.newReleases.length)}</span>
             </div>
             <div class="flex gap-3 overflow-x-auto pb-2 -mx-6 px-6 [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none]">
               {#each store.newReleases as r (r.chapter_id)}
@@ -89,7 +90,7 @@
 
         {#if store.recentUp.length > 0}
           <section class="mt-8 px-6 space-y-4">
-            <h2 class="text-xl font-bold">Recently Updated</h2>
+            <h2 class="text-xl font-bold">{t("home.recentlyUpdated")}</h2>
             <div class="grid grid-cols-3 gap-3">
               {#each store.recentUp as m (m.id)}
                 <RecentCard manga={m} onClick={() => router.navigate(ROUTES.title(m.id))} />
@@ -100,25 +101,25 @@
       {/if}
 
       <TrendingLane
-        heading="Trending Manga"
+        heading={t("home.trendingManga")}
         items={store.trendingManga}
         loading={store.trendingMangaLoading}
         onSelect={(r) => (store.selectedTrending = r)}
       />
       <TrendingLane
-        heading="Trending Manhwa"
+        heading={t("home.trendingManhwa")}
         items={store.trendingManhwa}
         loading={store.trendingManhwaLoading}
         onSelect={(r) => (store.selectedTrending = r)}
       />
       <TrendingLane
-        heading="Trending Manhua"
+        heading={t("home.trendingManhua")}
         items={store.trendingManhua}
         loading={store.trendingManhuaLoading}
         onSelect={(r) => (store.selectedTrending = r)}
       />
       <TrendingLane
-        heading="Trending Adult Manhwa"
+        heading={t("home.trendingAdult")}
         items={store.trendingAdultManhwa}
         loading={store.trendingAdultManhwaLoading}
         onSelect={(r) => (store.selectedTrending = r)}
@@ -129,8 +130,8 @@
 
 <button
   onclick={() => router.navigate(ROUTES.discover)}
-  title="Discover manga"
-  class="fixed bottom-6 right-6 w-12 h-12 rounded-full bg-primary text-primary-foreground flex items-center justify-center shadow-xl hover:opacity-90 transition-opacity z-10"
+  title={t("home.discover")}
+  class="fixed bottom-16 sm:bottom-6 right-4 sm:right-6 w-12 h-12 rounded-full bg-primary text-primary-foreground flex items-center justify-center shadow-xl hover:opacity-90 transition-opacity z-10"
 >
   <Plus class="w-5 h-5" />
 </button>

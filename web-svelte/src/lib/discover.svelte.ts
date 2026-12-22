@@ -1,11 +1,13 @@
+import { errorKey, errorStatus } from './apiErrors'
+import { t } from "./i18n.svelte"
 import { untrack } from 'svelte'
 import { api, type SearchResult, type SourceInfo, type SourceIssue, type SourceStatus } from './api'
 import { router } from './router.svelte'
 import { ROUTES } from './routes'
 
 const SEARCHING = 'searching'
-const DISCOVERY_FAILED = 'Discovery failed. Check your connection or server status.'
-const SEARCH_FAILED = 'Search failed. Is the server running?'
+const DISCOVERY_FAILED = "discover.failed"
+const SEARCH_FAILED = "discover.connection"
 
 export type SourceProgress = { status: typeof SEARCHING | SourceStatus; count?: number; issue?: SourceIssue }
 
@@ -17,7 +19,8 @@ export class DiscoverStore {
 
   data = $state<SearchResult[] | undefined>(undefined)
   isFetching = $state(false)
-  searchError = $state<string | null>(null)
+  #searchError = $state<string | null>(null)
+  get searchError() { return this.#searchError ? t(this.#searchError) : null }
   contentTypeFilter = $state<string | undefined>(undefined)
 
   /** Queried sources, from the stream's `sources` event (server-owned list). */
@@ -28,7 +31,8 @@ export class DiscoverStore {
   #gen = 0
 
   added = $state<Map<string, string>>(new Map())
-  addError = $state<string | null>(null)
+  #addError = $state<string | null>(null)
+  get addError() { return this.#addError ? t(this.#addError) : null }
   addingId = $state<string | null>(null)
 
   get hasSourceIssues(): boolean {
@@ -55,7 +59,7 @@ export class DiscoverStore {
       let collapse: ReturnType<typeof setTimeout> | undefined
       this.isFetching = true
       this.showProgress = true
-      this.searchError = null
+      this.#searchError = null
       this.contentTypeFilter = undefined
       this.data = undefined
       this.sources = []
@@ -66,7 +70,7 @@ export class DiscoverStore {
       const finish = (error: string | null) => {
         this.data = error && !pending?.length ? undefined : pending
         this.isFetching = false
-        this.searchError = error
+        this.#searchError = error
         collapse = setTimeout(() => (this.showProgress = false), 700)
       }
 
@@ -97,8 +101,7 @@ export class DiscoverStore {
         })
         .catch((err: unknown) => {
           if (gen !== this.#gen || ctrl.signal.aborted) return
-          const msg = err instanceof Error ? err.message : ''
-          finish(msg.includes('502') ? DISCOVERY_FAILED : SEARCH_FAILED)
+          finish(errorStatus(err) === 502 ? DISCOVERY_FAILED : SEARCH_FAILED)
         }))
 
       // New search or leaving the page: stop reading the old stream.
@@ -122,7 +125,7 @@ export class DiscoverStore {
   }
 
   async handleAdd(result: SearchResult) {
-    this.addError = null
+    this.#addError = null
     this.addingId = result.mangaupdates_id
     try {
       const manga = await api.addTitle(result)
@@ -131,7 +134,7 @@ export class DiscoverStore {
       this.added = next
       router.navigate(ROUTES.library)
     } catch (err) {
-      this.addError = err instanceof Error ? err.message : 'Failed to add manga'
+      this.#addError = errorKey(err, 'discover.addFailed')
     } finally {
       this.addingId = null
     }

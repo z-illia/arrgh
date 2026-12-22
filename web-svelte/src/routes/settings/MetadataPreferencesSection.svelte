@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { errorKey } from '../../lib/apiErrors'
+  import { t } from "../../lib/i18n.svelte"
   import { onMount } from 'svelte'
   import { api } from '../../lib/api'
   import Button from '../../lib/components/ui/Button.svelte'
@@ -23,7 +25,7 @@
         apply(preferences)
         loaded = true
       })
-      .catch(() => (error = 'Failed to load metadata preferences.'))
+      .catch(() => (error = 'metadata.loadError'))
       .finally(() => (loading = false))
   })
 
@@ -38,7 +40,7 @@
       }))
       saved = true
     } catch (e) {
-      error = e instanceof Error ? e.message : 'Failed to save metadata preferences.'
+      error = errorKey(e, 'metadata.saveError')
     } finally {
       saving = false
     }
@@ -46,28 +48,28 @@
 </script>
 
 <section>
-  <h2 class="text-xs font-semibold uppercase tracking-widest text-muted-foreground mb-3">Metadata language</h2>
+  <h2 class="text-xs font-semibold uppercase tracking-widest text-muted-foreground mb-3">{t("metadata.heading")}</h2>
   {#if loading}
-    <p class="text-sm text-muted-foreground">Loading preferences…</p>
+    <p class="text-sm text-muted-foreground">{t("metadata.loading")}</p>
   {:else if loaded}
     <form class="space-y-3" oninput={() => (saved = false)} onsubmit={(event) => {
       event.preventDefault()
       void save()
     }}>
       <label class="grid gap-1 text-sm">
-        Preferred metadata language
-        <input bind:value={preferred} placeholder="Use priority order" maxlength="35" disabled={saving}
+        {t("metadata.preferred")}
+        <input bind:value={preferred} placeholder={t("metadata.usePriority")} maxlength="35" disabled={saving}
           class="bg-muted rounded-md p-2" />
       </label>
       <label class="grid gap-1 text-sm">
-        Language priority
+        {t("metadata.priority")}
         <input bind:value={priority} placeholder="uk, ru, en, ja" required disabled={saving}
           class="bg-muted rounded-md p-2" />
-        <span class="text-xs text-muted-foreground">Enter language codes separated by commas, highest priority first.</span>
+        <span class="text-xs text-muted-foreground">{t("metadata.tip")}</span>
       </label>
-      <Button type="submit" disabled={saving}>{saving ? 'Saving…' : 'Save metadata preferences'}</Button>
-      {#if saved}<span role="status" class="ml-2 text-sm text-muted-foreground">Saved</span>{/if}
+      <Button type="submit" disabled={saving}>{saving ? t("common.saving") : t("metadata.save")}</Button>
+      {#if saved}<span role="status" class="ml-2 text-sm text-muted-foreground">{t("common.saved")}</span>{/if}
     </form>
   {/if}
-  {#if error}<p role="alert" class="mt-2 text-sm text-destructive">{error}</p>{/if}
+  {#if error}<p role="alert" class="mt-2 text-sm text-destructive">{t(error)}</p>{/if}
 </section>

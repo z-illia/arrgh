@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { number, t } from "../../lib/i18n.svelte"
   import { Play } from '@lucide/svelte'
   import { api, type ContinueItem } from '../../lib/api'
 
@@ -53,8 +54,8 @@
   <div class="px-0.5">
     <p class="text-xs font-semibold line-clamp-1">{item.manga_title}</p>
     <p class="text-[10px] text-primary font-medium mt-0.5">
-      Ch. {Number.isInteger(item.chapter_number) ? item.chapter_number : item.chapter_number.toFixed(1)}
+      {t("common.chapterShort")} {number(item.chapter_number, { maximumFractionDigits: 1 })}
     </p>
-    <p class="text-[10px] text-muted-foreground">{item.chapters_read}/{item.total_chapters} read</p>
+    <p class="text-[10px] text-muted-foreground">{t('common.readCount', { read: item.chapters_read, total: item.total_chapters })}</p>
   </div>
 </div>

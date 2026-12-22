@@ -1,9 +1,10 @@
 <script lang="ts">
+  import { t } from "../i18n.svelte"
   import { cn } from '../utils'
   let {
     value,
     onChange,
-    label = 'Toggle',
+    label,
   }: { value: boolean; onChange: (v: boolean) => void; label?: string } = $props()
 </script>
 
@@ -11,7 +12,7 @@
   type="button"
   role="switch"
   aria-checked={value}
-  aria-label={label}
+  aria-label={label ?? t('common.toggle')}
   class={cn('relative w-11 h-6 rounded-full transition-colors overflow-hidden', value ? 'bg-primary' : 'bg-muted')}
   onclick={() => onChange(!value)}
 >

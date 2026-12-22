@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { errorText, errorStatus } from '../../lib/apiErrors'
+  import { contentType, t } from "../../lib/i18n.svelte"
   import { LoaderCircle, Globe, KeyRound, Plus, Trash2, PackageSearch, Download, CircleCheck, X } from '@lucide/svelte'
   import { api, type SourceRow, type PluginIndexEntry } from '../../lib/api'
   import { cn } from '../../lib/utils'
@@ -36,8 +38,7 @@
       apiKey = ''
       reload()
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : ''
-      addError = msg.includes('502') ? 'Could not reach plugin — check the URL.' : 'Failed to add source.'
+      addError = errorStatus(err) === 502 ? t('sources.unreachable') : errorText(err, 'sources.addFailed')
     } finally {
       adding = false
     }
@@ -58,6 +59,8 @@
     try {
       await api.installPlugin(pluginId)
       reload()
+    } catch (error) {
+      browseError = errorText(error, 'plugins.actionFailed')
     } finally {
       installing = null
     }
@@ -69,7 +72,7 @@
     browseError = ''
     api.listPluginIndex()
       .then((d) => (browseEntries = d))
-      .catch(() => (browseError = 'Failed to load plugin index.'))
+      .catch(() => (browseError = t("sources.catalogFailed")))
       .finally(() => (browseLoading = false))
   }
 
@@ -83,25 +86,25 @@
 
 <section class="space-y-4">
   <p class="text-xs text-muted-foreground">
-    External source plugins extend *ARRgh with additional manga and novel sources.
+    {t("sources.intro")}
   </p>
 
   <div class="flex items-center justify-between">
-    <span class="text-xs font-medium text-muted-foreground">Installed sources</span>
+    <span class="text-xs font-medium text-muted-foreground">{t("sources.installed")}</span>
     <button
       type="button"
       onclick={openBrowse}
       class="flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-muted border border-border text-xs font-medium text-foreground hover:bg-muted/70 transition-colors"
     >
       <PackageSearch class="w-3.5 h-3.5 text-primary" />
-      Browse plugins
+      {t("sources.browse")}
     </button>
   </div>
 
   {#if loading}
     <LoaderCircle class="w-4 h-4 animate-spin text-muted-foreground" />
   {:else if sources.length === 0}
-    <p class="text-sm text-muted-foreground">No external sources yet.</p>
+    <p class="text-sm text-muted-foreground">{t("sources.empty")}</p>
   {:else}
     <div class="space-y-1.5">
       {#each sources as source (source.id)}
@@ -110,23 +113,23 @@
             <div class="flex items-center gap-2">
               <p class="text-sm font-medium truncate">{source.name}</p>
               {#if source.has_api_key}
-                <span title="Uses API key"><KeyRound class="w-3 h-3 text-muted-foreground shrink-0" /></span>
+                <span title={t("sources.apiKeyUsed")}><KeyRound class="w-3 h-3 text-muted-foreground shrink-0" /></span>
               {/if}
               {#if source.is_community}
-                <span class="px-1.5 py-0 rounded-full bg-primary/15 text-primary text-[10px] font-medium shrink-0">community</span>
+                <span class="px-1.5 py-0 rounded-full bg-primary/15 text-primary text-[10px] font-medium shrink-0">{t("sources.community")}</span>
               {/if}
             </div>
             <div class="flex items-center gap-1.5 mt-0.5 flex-wrap">
               <p class="text-xs text-muted-foreground truncate">{source.base_url}</p>
               {#each source.content_types as ct (ct)}
-                <span class="px-1.5 py-0 rounded-full bg-card border border-border text-[10px] text-muted-foreground">{ct}</span>
+                <span class="px-1.5 py-0 rounded-full bg-card border border-border text-[10px] text-muted-foreground">{contentType(ct)}</span>
               {/each}
             </div>
           </div>
 
           <button
             type="button"
-            title={source.enabled ? 'Enabled — click to disable' : 'Disabled — click to enable'}
+            title={source.enabled ? t("sources.disable") : t("sources.enable")}
             onclick={() => handleToggle(source.id, source.enabled)}
             class={cn(
               'relative w-8 h-[18px] rounded-full transition-colors shrink-0 overflow-hidden',
@@ -142,7 +145,7 @@
           {#if source.is_community}
             <button
               type="button"
-              title="Remove plugin"
+              title={t("sources.removePlugin")}
               onclick={() => handleDelete(source.id)}
               class="w-6 h-6 flex items-center justify-center rounded-md text-muted-foreground hover:text-destructive hover:bg-destructive/10 transition-colors"
             >
@@ -155,9 +158,9 @@
   {/if}
 
   <form onsubmit={handleAdd} class="space-y-2 pt-2 border-t border-border">
-    <p class="text-xs font-medium text-muted-foreground">Add custom source</p>
-    <div class="flex gap-2">
-      <div class="relative flex-1">
+    <p class="text-xs font-medium text-muted-foreground">{t("sources.addCustom")}</p>
+    <div class="flex flex-wrap gap-2">
+      <div class="relative min-w-32 flex-1">
         <Globe class="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-muted-foreground pointer-events-none" />
         <input
           class="w-full pl-8 pr-3 py-1.5 rounded-md bg-muted border border-border text-sm placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-ring"
@@ -166,11 +169,11 @@
           required
         />
       </div>
-      <div class="relative w-40">
+      <div class="relative min-w-28 flex-1 sm:w-40 sm:flex-none">
         <KeyRound class="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-muted-foreground pointer-events-none" />
         <input
           class="w-full pl-8 pr-3 py-1.5 rounded-md bg-muted border border-border text-sm placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-ring"
-          placeholder="API key (opt.)"
+          placeholder={t("sources.apiKey")}
           bind:value={apiKey}
         />
       </div>
@@ -184,7 +187,7 @@
         {:else}
           <Plus class="w-3.5 h-3.5" />
         {/if}
-        Add
+        {t("common.add")}
       </button>
     </div>
     {#if addError}
@@ -202,7 +205,7 @@
         <div class="flex items-center justify-between px-5 py-4 border-b border-border">
           <div class="flex items-center gap-2">
             <PackageSearch class="w-4 h-4 text-primary" />
-            <h2 class="text-sm font-semibold">Browse Plugins</h2>
+            <h2 class="text-sm font-semibold">{t("sources.browseTitle")}</h2>
           </div>
           <button
             type="button"
@@ -221,7 +224,7 @@
           {:else if browseError}
             <p class="text-sm text-destructive text-center py-4">{browseError}</p>
           {:else if browseEntries.length === 0}
-            <p class="text-sm text-muted-foreground text-center py-4">No plugins found.</p>
+            <p class="text-sm text-muted-foreground text-center py-4">{t("sources.noPlugins")}</p>
           {:else}
             {#each browseEntries as entry (entry.id)}
               {@const isInstalled = installedPluginIds.has(entry.id)}
@@ -233,13 +236,13 @@
                     <p class="text-sm font-medium">{entry.name}</p>
                     <span class="text-[10px] text-muted-foreground">v{entry.version}</span>
                     {#if entry.bundled}
-                      <span class="px-1.5 rounded-full bg-muted border border-border text-[10px] text-muted-foreground">bundled</span>
+                      <span class="px-1.5 rounded-full bg-muted border border-border text-[10px] text-muted-foreground">{t("sources.bundled")}</span>
                     {/if}
                     {#if entry.default_explicit}
                       <span class="px-1.5 rounded-full bg-destructive/15 text-destructive text-[10px]">18+</span>
                     {/if}
                     {#each entry.content_types as ct (ct)}
-                      <span class="px-1.5 rounded-full bg-card border border-border text-[10px] text-muted-foreground">{ct}</span>
+                      <span class="px-1.5 rounded-full bg-card border border-border text-[10px] text-muted-foreground">{contentType(ct)}</span>
                     {/each}
                   </div>
                   {#if entry.description}
@@ -250,7 +253,7 @@
                 {#if isInstalled}
                   <div class="flex items-center gap-1 text-xs text-primary shrink-0 mt-0.5">
                     <CircleCheck class="w-3.5 h-3.5" />
-                    <span>Installed</span>
+                    <span>{t("sources.installedBadge")}</span>
                   </div>
                 {:else if canInstall}
                   <button
@@ -264,7 +267,7 @@
                     {:else}
                       <Download class="w-3 h-3" />
                     {/if}
-                    Install
+                    {t("sources.install")}
                   </button>
                 {/if}
               </div>

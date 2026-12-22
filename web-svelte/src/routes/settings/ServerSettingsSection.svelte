@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from "../../lib/i18n.svelte"
   import { LoaderCircle, Check } from '@lucide/svelte'
   import type { AppSettings } from '../../lib/types'
   import Button from '../../lib/components/ui/Button.svelte'
@@ -48,21 +49,21 @@
 </script>
 
 <section class="space-y-5">
-  <h2 class="text-xs font-semibold uppercase tracking-widest text-muted-foreground">Downloads</h2>
-  <SettingRow label="Download workers" hint="Concurrent chapter downloads (1–10)">
+  <h2 class="text-xs font-semibold uppercase tracking-widest text-muted-foreground">{t("nav.downloads")}</h2>
+  <SettingRow label={t("settings.downloadWorkers")} hint={t("settings.downloadWorkersHint")}>
     <NumberStepper value={workers} min={1} max={10} onChange={(v) => (workers = v)} />
   </SettingRow>
-  <SettingRow label="Sync interval (hours)" hint="How often to check for new chapters">
+  <SettingRow label={t("settings.syncHours")} hint={t("settings.syncHint")}>
     <NumberStepper value={hours} min={1} max={24} onChange={(v) => (hours = v)} />
   </SettingRow>
-  <SettingRow label="Auto-download new chapters" hint="Queue downloads when new chapters appear">
+  <SettingRow label={t("settings.autoDownload")} hint={t("settings.autoHint")}>
     <Toggle value={autoDownload} onChange={(v) => (autoDownload = v)} />
   </SettingRow>
 
-  <h2 class="text-xs font-semibold uppercase tracking-widest text-muted-foreground pt-2">Storage</h2>
+  <h2 class="text-xs font-semibold uppercase tracking-widest text-muted-foreground pt-2">{t("settings.storage")}</h2>
   <div class="space-y-1.5">
-    <p class="text-sm font-medium">Library path</p>
-    <p class="text-xs text-muted-foreground">Absolute or relative path. Restart required to apply.</p>
+    <p class="text-sm font-medium">{t("settings.libraryPath")}</p>
+    <p class="text-xs text-muted-foreground">{t("settings.libraryPathHint")}</p>
     <Input
       bind:value={downloadDir}
       placeholder="./downloads"
@@ -70,22 +71,22 @@
     />
   </div>
 
-  <h2 class="text-xs font-semibold uppercase tracking-widest text-muted-foreground pt-2">Discover</h2>
-  <SettingRow label="Trending titles per source" hint="How many results to show per source in Trending (1–20)">
+  <h2 class="text-xs font-semibold uppercase tracking-widest text-muted-foreground pt-2">{t("nav.discover")}</h2>
+  <SettingRow label={t("settings.trending")} hint={t("settings.trendingHint")}>
     <NumberStepper value={trendingPerSource} min={1} max={20} onChange={(v) => (trendingPerSource = v)} />
   </SettingRow>
 
-  <h2 class="text-xs font-semibold uppercase tracking-widest text-muted-foreground pt-2">Reader</h2>
-  <SettingRow label="Default reader mode" hint="Can be overridden per manga">
+  <h2 class="text-xs font-semibold uppercase tracking-widest text-muted-foreground pt-2">{t("common.reader")}</h2>
+  <SettingRow label={t("settings.readerMode")} hint={t("settings.readerHint")}>
     <SegmentedControl
       value={readerMode}
-      options={[{ value: 'paged', label: 'Paged' }, { value: 'scroll', label: 'Scroll' }]}
+      options={[{ value: 'paged', label: t("common.paged") }, { value: 'scroll', label: t("common.scroll") }]}
       onChange={(v) => (readerMode = v as AppSettings['reader_mode'])}
     />
   </SettingRow>
 
-  <h2 class="text-xs font-semibold uppercase tracking-widest text-muted-foreground pt-2">Updates</h2>
-  <SettingRow label="Check for updates" hint="Polls GitHub Releases once per hour">
+  <h2 class="text-xs font-semibold uppercase tracking-widest text-muted-foreground pt-2">{t("settings.updates")}</h2>
+  <SettingRow label={t("settings.checkUpdates")} hint={t("settings.updatesHint")}>
     <Toggle value={checkForUpdates} onChange={(v) => (checkForUpdates = v)} />
   </SettingRow>
 
@@ -95,6 +96,6 @@
     {:else if saved}
       <Check class="w-3.5 h-3.5" />
     {/if}
-    {saved ? 'Saved' : 'Save'}
+    {saved ? t("common.saved") : t("common.save")}
   </Button>
 </section>
