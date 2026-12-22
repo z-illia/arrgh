@@ -72,6 +72,7 @@ pub struct AppState {
     pub config: Arc<Config>,
     pub update: Arc<UpdateCache>,
     pub trending: Arc<TrendingCache>,
+    pub catalog_jobs: Arc<crate::api::discover::catalog::CatalogJobs>,
     pub add_title: Arc<tokio::sync::Mutex<()>>,
     pub enrich_metadata: Arc<tokio::sync::Mutex<()>>,
     pub match_metadata: Arc<tokio::sync::Mutex<()>>,
@@ -91,6 +92,7 @@ impl AppState {
             config: Arc::new(config),
             update: Arc::new(UpdateCache::default()),
             trending: Arc::new(TrendingCache::default()),
+            catalog_jobs: Arc::new(crate::api::discover::catalog::CatalogJobs::new()),
             add_title: Arc::default(),
             enrich_metadata: Arc::default(),
             match_metadata: Arc::default(),
@@ -174,33 +176,6 @@ impl TrendingCache {
             .unwrap()
             .insert(lane.to_string(), (fetched_at, results));
         fetched_at
-    }
-
-    pub fn update(
-        &self,
-        lane: &str,
-        generation: Instant,
-        items: &[crate::discover::DiscoverResult],
-    ) -> bool {
-        let mut lanes = self.inner.write().unwrap();
-        let Some((fetched_at, cached)) = lanes.get_mut(lane) else {
-            return false;
-        };
-        if *fetched_at != generation || fetched_at.elapsed() >= TRENDING_TTL {
-            return false;
-        }
-        cached.clone_from_slice(items);
-        true
-    }
-
-    pub fn find(&self, source: &str, external_id: &str) -> Option<crate::discover::DiscoverResult> {
-        self.inner
-            .read()
-            .unwrap()
-            .values()
-            .flat_map(|(_, results)| results)
-            .find(|result| result.source == source && result.mangaupdates_id == external_id)
-            .cloned()
     }
 
     /// Backdates an existing entry past the TTL without discarding it — port

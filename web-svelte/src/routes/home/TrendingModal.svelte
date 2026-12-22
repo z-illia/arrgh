@@ -2,10 +2,11 @@
   import { statusText, t } from "../../lib/i18n.svelte"
   import { X, CheckCircle2, Plus, LoaderCircle } from '@lucide/svelte'
   import { api, type SearchResult } from '../../lib/api'
+  import { catalogItem } from '../../lib/catalog.svelte'
   import Button from '../../lib/components/ui/Button.svelte'
 
   let {
-    result,
+    result: initial,
     onClose,
     onViewDetails,
     onAdded,
@@ -15,6 +16,9 @@
     onViewDetails: (libraryId: string) => void
     onAdded: () => void
   } = $props()
+
+  const item = catalogItem(() => initial)
+  const result = $derived(item.current)
 
   let coverFailed = $state(false)
   const coverUrl = $derived(result.cover_url ? api.proxyImageUrl(result.cover_url) : '')
@@ -80,6 +84,10 @@
           </span>
         {/if}
       </div>
+
+      {#each (result.ratings ?? (result.rating ? [result.rating] : [])) as rating (rating.source)}
+        <p class="text-xs text-muted-foreground">{rating.normalized.toFixed(1)}/10 · {rating.source}</p>
+      {/each}
 
       {#if result.description}
         <p class="text-sm text-muted-foreground leading-relaxed line-clamp-4">{result.description}</p>

@@ -2,12 +2,15 @@
   import { number, statusText, t } from "../../lib/i18n.svelte"
   import { Check, Plus } from '@lucide/svelte'
   import { api, type SearchResult } from '../../lib/api'
+  import { catalogItem } from '../../lib/catalog.svelte'
   import Button from '../../lib/components/ui/Button.svelte'
   import Badge from '../../lib/components/ui/Badge.svelte'
   import ContentTypePill from '../../lib/components/ContentTypePill.svelte'
 
   let {
-    result,
+    result: initial,
+    query,
+    onDetails,
     inLibrary,
     addingId,
     libraryId,
@@ -15,6 +18,8 @@
     onView,
   }: {
     result: SearchResult
+    query: string
+    onDetails: () => void
     inLibrary: boolean
     addingId: string | null
     libraryId?: string
@@ -22,11 +27,15 @@
     onView: (id: string) => void
   } = $props()
 
+  let row: HTMLDivElement | undefined = $state()
+  const item = catalogItem(() => initial, () => row, () => query)
+  const result = $derived(item.current)
+
   const coverSrc = $derived(result.cover_url ? api.proxyImageUrl(result.cover_url) : null)
   const isAdding = $derived(addingId === result.mangaupdates_id)
 </script>
 
-<div class="flex gap-3 rounded-lg border border-border bg-card p-3">
+<div bind:this={row} class="flex gap-3 rounded-lg border border-border bg-card p-3">
   {#if coverSrc}
     <img
       src={coverSrc}
@@ -39,7 +48,7 @@
   {/if}
 
   <div class="flex-1 min-w-0 space-y-1.5">
-    <p class="font-medium text-sm leading-tight line-clamp-2">{result.display_title ?? result.title}</p>
+    <button type="button" class="font-medium text-sm leading-tight line-clamp-2 text-left hover:underline" onclick={onDetails}>{result.display_title ?? result.title}</button>
     {#if result.original_title && result.original_title !== (result.display_title ?? result.title)}
       <p class="text-xs text-muted-foreground">{result.original_title}</p>
     {/if}
@@ -65,12 +74,14 @@
       {#if result.author}
         <span class="text-xs text-muted-foreground">{result.author}</span>
       {/if}
+      {#if result.rating}
+        <span class="text-xs text-muted-foreground">{result.rating.normalized.toFixed(1)}/10 · {result.rating.source}</span>
+      {/if}
       {#if result.year}
         <span class="text-xs text-muted-foreground">{number(result.year, { useGrouping: false })}</span>
       {/if}
     </div>
 
-    <!-- No skeleton when missing: nothing fills it in later (e.g. NovelUpdates has no synopsis). -->
     {#if result.description}
       <p class="text-xs text-muted-foreground line-clamp-3">{result.description}</p>
     {/if}

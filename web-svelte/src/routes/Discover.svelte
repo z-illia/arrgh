@@ -6,12 +6,15 @@
   import Button from '../lib/components/ui/Button.svelte'
   import { router } from '../lib/router.svelte'
   import { DiscoverStore } from '../lib/discover.svelte'
+  import type { SearchResult } from '../lib/api'
+  import TrendingModal from './home/TrendingModal.svelte'
   import SearchRow from './discover/SearchRow.svelte'
   import SearchProgress from './discover/SearchProgress.svelte'
   import ContentTypeFilter from './discover/ContentTypeFilter.svelte'
 
   let _params: Record<string, string> = $props()
 
+  let selected: SearchResult | null = $state(null)
   const store = new DiscoverStore()
   onMount(() => { void store.loadSources() })
 </script>
@@ -87,6 +90,8 @@
             {@const libraryId = r.library_id ?? store.added.get(r.mangaupdates_id)}
             <SearchRow
               result={r}
+              query={store.submittedQuery}
+              onDetails={() => inLibraryNow && libraryId ? router.navigate(`/title/${libraryId}`) : (selected = r)}
               inLibrary={inLibraryNow}
               addingId={store.addingId}
               libraryId={libraryId ?? undefined}
@@ -99,3 +104,12 @@
     </div>
   </div>
 </div>
+
+{#if selected}
+  <TrendingModal
+    result={selected}
+    onClose={() => (selected = null)}
+    onViewDetails={(id) => router.navigate(`/title/${id}`)}
+    onAdded={() => router.navigate('/library')}
+  />
+{/if}

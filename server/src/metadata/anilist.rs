@@ -73,6 +73,7 @@ pub struct AniListSeries {
     pub status: String,
     pub content_type: String,
     pub author: Option<String>,
+    pub creators: Vec<String>,
     pub year: Option<i32>,
     pub is_adult: bool,
 }
@@ -321,6 +322,12 @@ pub(crate) fn map_entry(item: &Value) -> Option<AniListSeries> {
         status,
         content_type,
         author,
+        creators: item["staff"]["nodes"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|node| node["name"]["full"].as_str().map(str::to_owned))
+            .collect(),
         year,
         is_adult,
     })

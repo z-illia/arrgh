@@ -41,6 +41,9 @@ futures = "0.3"
 # matching .NET's `CompressionLevel.NoCompression`; no deflate/bzip2/aes
 # backend needed.
 zip = { version = "2", default-features = false }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
+whatlang = "0.16"
+unicode-normalization = "0.1"
 
 [dev-dependencies]
 tower = { version = "0.5", features = ["util"] }

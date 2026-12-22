@@ -14,6 +14,7 @@ pub const DEFAULT_BASE: &str = "https://api.mangadex.org";
 pub struct MangaDexSeries {
     pub localized_titles: Vec<ImportedTitle>,
     pub source_id: String,
+    pub anilist_id: Option<String>,
     pub descriptions: Vec<Description>,
     pub title: String,
     pub description: Option<String>,
@@ -29,6 +30,18 @@ pub async fn search(
     base: &str,
     q: &str,
 ) -> anyhow::Result<Vec<MangaDexSeries>> {
+    Ok(search_catalog(http, base, q)
+        .await?
+        .into_iter()
+        .filter(|item| item.content_type == crate::content::MANHUA)
+        .collect())
+}
+
+pub async fn search_catalog(
+    http: &reqwest::Client,
+    base: &str,
+    q: &str,
+) -> anyhow::Result<Vec<MangaDexSeries>> {
     let url = format!(
         "{base}/manga?title={}&limit=25&contentRating[]=safe&contentRating[]=suggestive&includes[]=author&order[relevance]=desc",
         urlencoding::encode(q)
@@ -39,7 +52,12 @@ pub async fn search(
         anyhow::bail!("MangaDex returned empty response");
     }
     let json: Value = serde_json::from_str(&body)?;
-    Ok(parse_response(&json))
+    Ok(json["data"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(map_catalog_entry)
+        .collect())
 }
 
 pub async fn detail(
@@ -129,22 +147,17 @@ fn map_localized_titles(attributes: &Value) -> Vec<ImportedTitle> {
         .collect()
 }
 
-fn parse_response(root: &Value) -> Vec<MangaDexSeries> {
-    root.get("data")
-        .and_then(Value::as_array)
-        .map(|arr| arr.iter().filter_map(map_entry).collect())
-        .unwrap_or_default()
+#[cfg(test)]
+fn map_entry(item: &Value) -> Option<MangaDexSeries> {
+    map_catalog_entry(item).filter(|item| item.content_type == crate::content::MANHUA)
 }
 
-pub(crate) fn map_entry(item: &Value) -> Option<MangaDexSeries> {
+fn map_catalog_entry(item: &Value) -> Option<MangaDexSeries> {
     let id = item.get("id").and_then(Value::as_str)?.to_string();
     let attrs = item.get("attributes")?;
 
     let orig_lang = attrs.get("originalLanguage").and_then(Value::as_str);
     let content_type = map_content_type(orig_lang);
-    if content_type != crate::content::MANHUA {
-        return None;
-    }
 
     let title_obj = attrs.get("title")?;
     let title = title_obj
@@ -186,6 +199,10 @@ pub(crate) fn map_entry(item: &Value) -> Option<MangaDexSeries> {
         localized_titles: map_localized_titles(attrs),
         descriptions: values::descriptions(&attrs["description"]),
         source_id: id,
+        anilist_id: attrs["links"]["al"]
+            .as_str()
+            .filter(|id| id.parse::<u64>().is_ok())
+            .map(str::to_owned),
         title,
         description,
         cover_url: None, // not resolved from search response, matches .NET

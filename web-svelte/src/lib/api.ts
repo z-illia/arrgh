@@ -4,6 +4,7 @@ import type { AppSettings, Chapter, Title, PaginatedTitle, ReadProgress, SyncLog
 
 export interface SearchResult {
   rating?: Rating | null
+  ratings?: Rating[]
   mangaupdates_id: string
   title: string
   display_title?: string | null
@@ -408,6 +409,8 @@ export const api = {
 
   searchManga: (q: string, source = 'all') =>
     get<SearchResult[]>('/api/discover', { q, source }),
+  getCatalogItem: (source: string, id: string, q: string) =>
+    get<{ item: SearchResult; pending: boolean; retry_after_ms?: number }>('/api/discover/catalog', { source, id, q }),
   getDiscoverSources: () => get<SourceInfo[]>('/api/discover/sources'),
   searchMangaStream,
 

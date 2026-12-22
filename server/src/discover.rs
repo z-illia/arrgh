@@ -29,11 +29,19 @@ pub struct DiscoverResult {
     #[serde(default)]
     pub localized_descriptions: Vec<Description>,
     pub rating: Option<Rating>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ratings: Vec<Rating>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub external_ids: Vec<(String, String)>,
     #[serde(skip)]
-    pub catalog_metadata: Vec<DiscoverResult>,
+    pub catalog_members: Vec<DiscoverResult>,
+    #[serde(skip)]
+    pub catalog_seed: Option<Box<DiscoverResult>>,
     pub cover_url: Option<String>,
     pub status: String,
     pub author: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub creators: Vec<String>,
     pub year: Option<i32>,
     pub tags: Option<String>,
     pub content_type: String,
@@ -48,6 +56,9 @@ pub struct DiscoverResult {
     /// distinctly since their metadata is typically thinner (no synopsis).
     #[serde(default)]
     pub via_source: bool,
+    /// Explicit content reported for the individual result, before applying a source-wide label.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_content_explicit: Option<bool>,
 }
 
 // ── pure helpers ─────────────────────────────────────────────────────────
@@ -142,6 +153,32 @@ impl DiscoverResult {
                 .any(|name| !name.is_empty() && names.contains(&name))
     }
 
+    pub(crate) fn references(&self, candidate: &Self) -> bool {
+        self.is_explicit == candidate.is_explicit
+            && self
+                .external_ids
+                .iter()
+                .any(|(source, id)| source == &candidate.source && id == &candidate.mangaupdates_id)
+    }
+
+    pub(crate) fn matches_plugin(&self, candidate: &Self) -> bool {
+        candidate.via_source
+            && self.is_explicit == candidate.is_explicit
+            && self.content_type == candidate.content_type
+            && !self.year.zip(candidate.year).is_some_and(|(a, b)| a != b)
+            && !self
+                .author
+                .as_deref()
+                .zip(candidate.author.as_deref())
+                .is_some_and(|(a, b)| normalize_title(a) != normalize_title(b))
+            && self.names().map(normalize_title).any(|name| {
+                !name.is_empty()
+                    && candidate
+                        .names()
+                        .any(|other| normalize_title(other) == name)
+            })
+    }
+
     pub fn matches_phrase(&self, normalized_query: &str) -> bool {
         self.names()
             .any(|name| relevance(&normalize_title(name), normalized_query) > 0)
@@ -154,6 +191,7 @@ impl DiscoverResult {
             .find_map(|code| {
                 self.localized_titles
                     .iter()
+                    .rev()
                     .filter(|name| name.language.as_deref() == Some(code))
                     .max_by_key(|name| relevance(&normalize_title(&name.title), &query))
             })
@@ -288,6 +326,24 @@ impl ResultGroup {
         {
             std::mem::swap(item, &mut hit);
         }
+        if item.catalog_seed.is_none() {
+            let mut seed = item.clone();
+            seed.catalog_members.clear();
+            item.catalog_seed = Some(Box::new(seed));
+        }
+        let linked = item.same_work(&hit)
+            || item.references(&hit)
+            || hit.references(item)
+            || item.matches_plugin(&hit)
+            || hit.matches_plugin(item);
+        if linked {
+            item.catalog_members.append(&mut hit.catalog_members);
+            if item.source != hit.source {
+                let mut member = hit.catalog_seed.as_deref().unwrap_or(&hit).clone();
+                member.catalog_members.clear();
+                item.catalog_members.push(member);
+            }
+        }
         if item.title != hit.title {
             hit.localized_titles.push(ImportedTitle {
                 source: Some(hit.source),
@@ -412,57 +468,78 @@ pub struct SourceSearchHit {
     pub cover_url: Option<String>,
     pub status: Option<String>,
     pub author: Option<String>,
+    pub artist: Option<String>,
+    #[serde(default)]
+    pub creators: Vec<String>,
+    #[serde(default)]
+    pub external_ids: Vec<(String, String)>,
     pub year: Option<i32>,
+    #[serde(default, deserialize_with = "deserialize_source_tags")]
     pub tags: Option<String>,
+}
+
+fn deserialize_source_tags<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum SourceTags {
+        Text(String),
+        List(Vec<String>),
+    }
+
+    Option::<SourceTags>::deserialize(deserializer).map(|tags| {
+        tags.map(|tags| match tags {
+            SourceTags::Text(text) => text,
+            SourceTags::List(tags) => tags.join(","),
+        })
+    })
 }
 
 impl SourceSearchHit {
     pub fn into_metadata(self, source: &str, fallback: Option<&str>) -> Payload {
-        let code = |language: Option<String>| {
-            language
-                .as_deref()
-                .and_then(crate::localization::language)
-                .or_else(|| fallback.map(str::to_owned))
-        };
-        let title_language = code(self.title_language);
+        let field = crate::metadata::language::field;
         let titles = self
             .localized_titles
             .into_iter()
             .map(|mut name| {
-                name.language = code(name.language);
+                name.language = field(name.language.as_deref(), &name.title, fallback);
                 name
             })
             .chain(self.title.into_iter().map(|title| ImportedTitle {
+                language: field(self.title_language.as_deref(), &title, fallback),
                 title,
                 source: None,
-                language: title_language.clone(),
                 is_original: false,
             }))
             .chain(self.localized_title.into_iter().map(|title| ImportedTitle {
+                language: field(
+                    None,
+                    &title,
+                    fallback.or_else(|| matches!(source, "comx" | "com-x").then_some("ru")),
+                ),
                 title,
                 source: None,
-                language:
-                    code(None).or_else(|| matches!(source, "comx" | "com-x").then(|| "ru".into())),
                 is_original: false,
             }))
             .chain(self.aliases.into_iter().map(|title| ImportedTitle {
+                language: field(None, &title, fallback),
                 title,
                 source: None,
-                language: code(None),
                 is_original: false,
             }))
             .collect();
-        let description_language = code(self.description_language);
         let descriptions = self
             .localized_descriptions
             .into_iter()
             .map(|mut value| {
-                value.language = code(value.language);
+                value.language = field(value.language.as_deref(), &value.text, fallback);
                 value
             })
             .chain(self.description.into_iter().map(|text| Description {
+                language: field(self.description_language.as_deref(), &text, fallback),
                 text,
-                language: description_language.clone(),
             }))
             .filter(|item| !item.text.trim().is_empty())
             .collect();
@@ -498,6 +575,7 @@ pub fn source_hit_to_result(
             .filter(|_| matches!(source_key, "comx" | "com-x"))
             .unwrap_or(title),
         localized_titles: payload.titles,
+        source_content_explicit: hit.is_explicit,
         is_explicit: hit.is_explicit.unwrap_or_default(),
         description: hit.description,
         localized_descriptions: payload.descriptions,
@@ -505,6 +583,8 @@ pub fn source_hit_to_result(
         cover_url: hit.cover_url,
         status: hit.status.unwrap_or_else(|| "unknown".to_string()),
         author: hit.author,
+        creators: hit.creators.into_iter().chain(hit.artist).collect(),
+        external_ids: hit.external_ids,
         year: hit.year,
         tags: hit.tags,
         content_type: hit

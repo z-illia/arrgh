@@ -19,6 +19,7 @@ pub struct MuSeries {
     pub status: String,
     pub content_type: String,
     pub author: Option<String>,
+    pub creators: Vec<String>,
     pub year: Option<i32>,
     pub tags: Option<String>,
     pub associated_names: Vec<String>,
@@ -207,6 +208,12 @@ pub(crate) fn map_series(rec: &Value) -> MuSeries {
         status,
         content_type,
         author,
+        creators: rec["authors"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|credit| credit["name"].as_str().map(str::to_owned))
+            .collect(),
         year,
         tags,
         associated_names,

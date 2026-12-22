@@ -8,6 +8,8 @@ services:
       CLOAKBROWSER_LICENSE_KEY: !reset null
   arrgh:
     image: arrgh-local/arrgh:discover
+    volumes: !override
+      - arrgh_data:/data
   plugin-host:
     environment:
       LANGUAGES: "en,ru,uk"

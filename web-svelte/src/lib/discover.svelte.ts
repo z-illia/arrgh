@@ -17,6 +17,8 @@ export class DiscoverStore {
   installedSources = $state<SourceInfo[]>([])
   #submitted = $state<{ query: string; source: string }>()
 
+  get submittedQuery() { return this.#submitted?.query ?? '' }
+
   data = $state<SearchResult[] | undefined>(undefined)
   isFetching = $state(false)
   #searchError = $state<string | null>(null)

@@ -31,6 +31,8 @@ function makeResult(overrides: Partial<SearchResult> = {}): SearchResult {
 function baseProps(overrides: Record<string, unknown> = {}) {
   return {
     result: makeResult(),
+    query: '',
+    onDetails: vi.fn(),
     inLibrary: false,
     addingId: null,
     libraryId: undefined,

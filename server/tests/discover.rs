@@ -1901,3 +1901,146 @@ async fn trending_manga_uses_popularity_and_localizes_cards() {
         .unwrap()
         .contains("TRENDING_DESC"));
 }
+
+#[tokio::test]
+async fn catalog_enriches_visible_unowned_work_and_reuses_confirmed_identity() {
+    let (mock, recorded) = common::start_recording_mock(&[
+        (
+            "POST /",
+            200,
+            r#"{"data":{"Page":{"media":[{
+                "id":123,"format":"MANGA","countryOfOrigin":"JP",
+                "title":{"english":"Test Story","native":"物語"},"averageScore":87,"staff":{"nodes":[{"name":{"full":"A Creator"}}]}
+            }]},"Media":{"id":123,"countryOfOrigin":"JP","title":{"english":"Test Story"}}}}"#,
+        ),
+        (
+            "GET /localized/search",
+            200,
+            r#"[{"id":"work","title":"Test Story","author":"A Creator","localized_titles":[{"title":"Історія","language":"uk"}]}]"#,
+        ),
+        (
+            "GET /localized/manga/work/meta",
+            200,
+            r#"{"title":"Історія","title_language":"uk","description":"Український опис",
+                "description_language":"uk","tags":["Драма","Пригоди"],"rating":{"value":46,"scale":50}}"#,
+        ),
+        ("GET /broken/search", 503, "{}"),
+        ("GET /manga", 200, r#"{"data":[]}"#),
+        ("POST /v1/series/search", 200, r#"{"results":[]}"#),
+    ])
+    .await;
+    let state = common::build_discover_state(&mock).await;
+    let user = common::seed_user(&state, "catalog-reader", "admin", true).await;
+    let source = common::seed_source_with_key(&state, "Localized", "localized", "manga").await;
+    common::seed_source_with_key(&state, "Broken", "broken", "manga").await;
+    sqlx::query("UPDATE external_sources SET default_explicit = 1, metadata_languages = '[\"uk\"]' WHERE id = ?")
+        .bind(source)
+        .execute(&state.db)
+        .await
+        .unwrap();
+    let token = common::token_for(&user);
+    let app = arrgh_server::api::router(state.clone());
+    let lane = || {
+        send(
+            &app,
+            "GET",
+            "/api/discover/trending/manga",
+            Some(&token),
+            None,
+        )
+    };
+    let detail = || {
+        send(
+            &app,
+            "GET",
+            "/api/discover/catalog?source=anilist&id=123",
+            Some(&token),
+            None,
+        )
+    };
+
+    let (_, initial) = lane().await;
+    assert_eq!(initial[0]["display_title"], "Test Story");
+    assert_eq!(initial[0]["in_library"], false);
+
+    let (a, b) = tokio::join!(detail(), detail());
+    assert_eq!(a.1["pending"], true);
+    assert_eq!(b.1["pending"], true);
+    let settled = tokio::time::timeout(Duration::from_secs(20), async {
+        loop {
+            let (status, value) = detail().await;
+            assert_eq!(status, StatusCode::OK);
+            if value["pending"] == false {
+                break value;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(settled["item"]["display_title"], "Історія");
+    assert_eq!(settled["item"]["description"], "Український опис");
+    assert!(settled["item"]["ratings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|rating| rating["source"] == "localized"
+            && (rating["normalized"].as_f64().unwrap() - 9.2).abs() < 0.001));
+    assert_eq!(lane().await.1[0]["display_title"], "Історія");
+
+    let restricted = common::seed_user(&state, "restricted-reader", "user", false).await;
+    let restricted_token = common::token_for(&restricted);
+    let (_, restricted_result) = send(
+        &app,
+        "GET",
+        "/api/discover/catalog?source=anilist&id=123",
+        Some(&restricted_token),
+        None,
+    )
+    .await;
+    assert_eq!(restricted_result["pending"], false);
+    assert_eq!(restricted_result["item"]["display_title"], "Test Story");
+
+    let count = recorded.lock().unwrap().len();
+    assert_eq!(
+        recorded
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|request| request.1 == "/localized/search")
+            .count(),
+        1
+    );
+    let (_, preferences) = send(
+        &app, "PUT", "/api/settings/metadata", Some(&token),
+        Some(json!({"metadata_language_priority":["en","uk"],"rating_source_priority":["localized"]})),
+    ).await;
+    assert_eq!(preferences["metadata_language_priority"][0], "en");
+    let result = &lane().await.1[0];
+    assert_eq!(result["display_title"], "Test Story");
+    assert_eq!(result["rating"]["source"], "localized");
+
+    let restarted = arrgh_server::api::router(arrgh_server::state::AppState::new(
+        (*state.config).clone(),
+        state.logs.clone(),
+        state.db.clone(),
+    ));
+    let (_, persisted) = send(
+        &restarted,
+        "GET",
+        "/api/discover/catalog?source=anilist&id=123",
+        Some(&token),
+        None,
+    )
+    .await;
+    assert_eq!(persisted["pending"], false);
+    assert_eq!(persisted["item"]["rating"]["source"], "localized");
+    assert_eq!(recorded.lock().unwrap().len(), count);
+    for table in ["titles", "user_titles", "title_sources", "download_queue"] {
+        let count: i64 = sqlx::query_scalar(&format!("SELECT COUNT(*) FROM {table}"))
+            .fetch_one(&state.db)
+            .await
+            .unwrap();
+        assert_eq!(count, 0, "{table}");
+    }
+}

@@ -30,11 +30,16 @@ use crate::settings;
 use crate::state::AppState;
 use crate::titles;
 
+pub(crate) mod catalog;
+mod catalog_cover;
+mod catalog_match;
+
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/", get(search))
         .route("/stream", get(search_stream))
         .route("/sources", get(search_sources))
+        .route("/catalog", get(catalog::detail))
         .route("/trending/manga", get(trending_manga))
         .route("/trending/manhwa", get(trending_manhwa))
         .route("/trending/manhua", get(trending_manhua))
@@ -332,10 +337,7 @@ async fn search_results(
     if normalized_query.contains(' ') {
         items.retain(|result| result.matches_phrase(&normalized_query));
     }
-    let mut items = enrich_and_check_library(&state.db, &claims.user_id, items).await?;
-    for item in &mut items {
-        item.localize(preferences, query);
-    }
+    catalog::present_list(state, claims, preferences, &mut items, query).await?;
     Ok(items)
 }
 
@@ -360,7 +362,7 @@ impl std::fmt::Display for SourceIssue {
 impl std::error::Error for SourceIssue {}
 
 fn source_response_issue(status: reqwest::StatusCode, error: &str) -> SourceIssue {
-    if status == reqwest::StatusCode::GATEWAY_TIMEOUT {
+    if status == reqwest::StatusCode::GATEWAY_TIMEOUT || error.contains("[browser/NAVIGATION]") {
         return SourceIssue::TimedOut;
     }
     // Only forward known categories. The upstream string may contain URLs or session details.
@@ -687,6 +689,7 @@ fn mu_to_result(s: metadata::mangaupdates::MuSeries) -> DiscoverResult {
         cover_url: s.cover_url,
         status: s.status,
         author: s.author,
+        creators: s.creators,
         year: s.year,
         tags: s.tags,
         content_type: s.content_type,
@@ -706,6 +709,7 @@ fn anilist_to_result(s: metadata::anilist::AniListSeries) -> DiscoverResult {
         cover_url: s.cover_url,
         status: s.status,
         author: s.author,
+        creators: s.creators,
         year: s.year,
         content_type: s.content_type,
         source: "anilist".to_string(),
@@ -727,6 +731,11 @@ fn mangadex_to_result(s: metadata::mangadex::MangaDexSeries) -> DiscoverResult {
         year: s.year,
         content_type: s.content_type,
         source: "mangadex".to_string(),
+        external_ids: s
+            .anilist_id
+            .into_iter()
+            .map(|id| ("anilist".into(), id))
+            .collect(),
         ..Default::default()
     }
 }
@@ -772,6 +781,17 @@ fn royalroad_to_result(s: metadata::royalroad::RoyalRoadSeries) -> DiscoverResul
 }
 
 /// Reuses the Discover adapters and limits background traffic independently of user searches.
+fn in_scope(key: &str, content_type: &str) -> bool {
+    if key.starts_with("source:") {
+        return true;
+    }
+    if content_type == content::NOVEL {
+        matches!(key, "novelupdates" | "royalroad" | "wuxiaworld")
+    } else {
+        matches!(key, "mangadex" | "mangaupdates" | "anilist" | "nhentai")
+    }
+}
+
 async fn matching_metadata(
     state: &AppState,
     target: &DiscoverResult,
@@ -810,15 +830,9 @@ async fn matching_metadata(
         };
         for leg in legs.drain(..) {
             let source = leg.key.strip_prefix("source:").unwrap_or(&leg.key);
-            let novel = target.content_type == content::NOVEL;
-            let in_scope = if leg.key.starts_with("source:") {
-                true
-            } else if novel {
-                matches!(source, "novelupdates" | "royalroad" | "wuxiaworld")
-            } else {
-                matches!(source, "mangadex" | "mangaupdates" | "anilist" | "nhentai")
-            };
-            if !in_scope || considered.contains(source) || disabled.iter().any(|key| key == source)
+            if !in_scope(&leg.key, &target.content_type)
+                || considered.contains(source)
+                || disabled.iter().any(|key| key == source)
             {
                 continue;
             }
@@ -840,7 +854,6 @@ async fn matching_metadata(
                 .into_iter()
                 .filter(|candidate| target.same_work(candidate));
             if let Some(mut matched) = candidates.next().filter(|_| candidates.next().is_none()) {
-                matched.catalog_metadata.clear();
                 let fallback = crate::sources::metadata_language(
                     &state.db,
                     &state.http,
@@ -873,7 +886,12 @@ async fn cached_metadata_search(
     if let Some(results) = cached {
         return serde_json::from_str(&results).ok();
     }
-    let response = tokio::time::timeout(Duration::from_secs(12), request).await;
+    let deadline = if source.starts_with("catalog:source:") {
+        45
+    } else {
+        12
+    };
+    let response = tokio::time::timeout(Duration::from_secs(deadline), request).await;
     tokio::time::sleep(Duration::from_millis(1200)).await;
     if let Ok(Ok(mut results)) = response {
         results.truncate(50);
@@ -883,15 +901,33 @@ async fn cached_metadata_search(
         ).bind(source).bind(key).bind(serde_json::to_string(&results).ok()?).execute(pool).await;
         Some(results)
     } else {
+        if source.starts_with("catalog:") {
+            let issue = match response {
+                Err(_) | Ok(Err(LegError::Timeout)) => "timeout",
+                Ok(Err(LegError::Failed(ref error))) => match error.downcast_ref::<SourceIssue>() {
+                    Some(SourceIssue::TimedOut) => "timeout",
+                    Some(SourceIssue::AccessChallenge | SourceIssue::ChallengeRedirect) => {
+                        "anti-bot challenge"
+                    }
+                    Some(SourceIssue::SignInRequired) => "source sign-in required",
+                    _ => "source unavailable",
+                },
+                Ok(Ok(_)) => unreachable!(),
+            };
+            tracing::info!(target: "arrgh_server::catalog_audit",
+                catalog_source = %target.source, catalog_id = %target.mangaupdates_id, provider = source, query,
+                issue, "Catalog search failed temporarily");
+        }
         None
     }
 }
 
 fn tag_metadata(result: &mut DiscoverResult, fallback: Option<&str>) {
-    if !result
-        .localized_titles
-        .iter()
-        .any(|name| name.title == result.title)
+    if !result.title.trim().is_empty()
+        && !result
+            .localized_titles
+            .iter()
+            .any(|name| name.title == result.title)
     {
         result.localized_titles.push(ImportedTitle {
             title: result.title.clone(),
@@ -901,19 +937,12 @@ fn tag_metadata(result: &mut DiscoverResult, fallback: Option<&str>) {
         });
     }
     for name in &mut result.localized_titles {
-        name.source = Some(result.source.clone());
-        name.language = name
-            .language
-            .as_deref()
-            .and_then(localization::language)
-            .or_else(|| fallback.map(str::to_owned));
+        name.source.get_or_insert_with(|| result.source.clone());
+        name.language = metadata::language::field(name.language.as_deref(), &name.title, fallback);
     }
     for description in &mut result.localized_descriptions {
-        description.language = description
-            .language
-            .as_deref()
-            .and_then(localization::language)
-            .or_else(|| fallback.map(str::to_owned));
+        description.language =
+            metadata::language::field(description.language.as_deref(), &description.text, fallback);
     }
     if result.localized_descriptions.is_empty() {
         if let Some(text) = &result.description {
@@ -921,7 +950,7 @@ fn tag_metadata(result: &mut DiscoverResult, fallback: Option<&str>) {
                 .localized_descriptions
                 .push(metadata::values::Description {
                     text: text.clone(),
-                    language: fallback.map(str::to_owned),
+                    language: metadata::language::field(None, text, fallback),
                 });
         }
     }
@@ -997,19 +1026,6 @@ pub(crate) async fn enrich_library_matches(state: &AppState, id: &str) -> anyhow
 
 // ── GET /trending/{lane} ─────────────────────────────────────────────────
 
-async fn enrich_and_check_library(
-    pool: &SqlitePool,
-    user_id: &str,
-    mut items: Vec<DiscoverResult>,
-) -> AppResult<Vec<DiscoverResult>> {
-    for r in &mut items {
-        r.library_id = discover::check_in_library(pool, user_id, r).await?;
-        r.in_library = r.library_id.is_some();
-        discover::enrich_cover(pool, r).await?;
-    }
-    Ok(items)
-}
-
 async fn trending_manga(
     claims: Claims,
     State(state): State<AppState>,
@@ -1024,59 +1040,11 @@ async fn present_trending(
     cached: Vec<DiscoverResult>,
 ) -> AppResult<Json<Vec<DiscoverResult>>> {
     let preferences = localization::Preferences::load(&state.db, &claims.user_id).await?;
-    let mut results = enrich_and_check_library(
-        &state.db,
-        &claims.user_id,
-        cached
-            .into_iter()
-            .take(settings::trending_per_source(&state.db).await)
-            .collect(),
-    )
-    .await?;
-    let ids: Vec<_> = results
-        .iter()
-        .filter_map(|result| result.library_id.as_deref())
+    let mut results: Vec<_> = cached
+        .into_iter()
+        .take(settings::trending_per_source(&state.db).await)
         .collect();
-    let names = localization::load_names(&state.db, &claims.user_id, &ids).await?;
-    let disabled: Vec<String> = sqlx::query_scalar(
-        "SELECT source_key FROM external_sources WHERE enabled = 0 AND source_key IS NOT NULL",
-    )
-    .fetch_all(&state.db)
-    .await?;
-    for result in &mut results {
-        let mut ratings = result.rating.take().into_iter().collect::<Vec<_>>();
-        for provider in std::mem::take(&mut result.catalog_metadata) {
-            if disabled.contains(&provider.source) {
-                continue;
-            }
-            result.localized_titles.extend(provider.localized_titles);
-            result
-                .localized_descriptions
-                .extend(provider.localized_descriptions);
-            ratings.extend(provider.rating);
-        }
-        result.localize(&preferences, "");
-        if let Some(profile) = result.library_id.as_ref().and_then(|id| names.get(id)) {
-            if !profile.aliases.is_empty() || profile.selection.is_some() {
-                result.display_title = Some(
-                    profile
-                        .display(
-                            result.display_title.as_deref().unwrap_or(&result.title),
-                            &preferences,
-                        )
-                        .into(),
-                );
-            }
-            if let Some(description) = profile.description(&preferences) {
-                result.description = Some(description.into());
-            }
-            ratings.splice(..0, profile.ratings(&preferences));
-        }
-        let mut seen = std::collections::HashSet::new();
-        ratings.retain(|rating| seen.insert(rating.source.clone()));
-        preferences.sort_ratings(&mut ratings);
-        result.rating = ratings.into_iter().next();
-    }
+    catalog::present_list(state, claims, &preferences, &mut results, "").await?;
     Ok(Json(results))
 }
 
@@ -1130,25 +1098,7 @@ async fn refresh_trending_lane(
         return stale;
     }
     let mapped: Vec<_> = fresh.into_iter().map(anilist_to_result).collect();
-    let generation = state.trending.set(lane, mapped.clone());
-    let state = state.clone();
-    let lane = lane.to_owned();
-    let mut enriched = mapped.clone();
-    tokio::spawn(async move {
-        let limit = settings::trending_per_source(&state.db).await;
-        for index in 0..limit.min(enriched.len()) {
-            let target = &enriched[index];
-            if target.author.is_none() && target.year.is_none() {
-                continue;
-            }
-            let known = std::collections::HashSet::from([target.source.clone()]);
-            let metadata = matching_metadata(&state, target, &known, None, true).await;
-            enriched[index].catalog_metadata = metadata;
-            if !state.trending.update(&lane, generation, &enriched) {
-                break;
-            }
-        }
-    });
+    state.trending.set(lane, mapped.clone());
     mapped
 }
 
@@ -1237,6 +1187,10 @@ async fn add(
         .clone()
         .filter(|_| meta_source.as_deref() == Some("mangaupdates"));
 
+    let providers = match (&meta_source, &meta_source_id) {
+        (Some(source), Some(id)) => catalog::providers(&state.db, source, id).await?,
+        _ => Vec::new(),
+    };
     let _add = state.add_title.lock().await;
     let mut existing = None;
     if let (Some(src), Some(sid)) = (&meta_source, &meta_source_id) {
@@ -1245,6 +1199,27 @@ async fn add(
     if existing.is_none() {
         if let Some(mu_id) = &mu_id {
             existing = titles::find_id_by_mangaupdates_id(&state.db, mu_id).await?;
+        }
+    }
+
+    if existing.is_none() {
+        let mut owners = std::collections::HashSet::new();
+        for provider in &providers {
+            if provider.is_explicit && !claims.allow_explicit {
+                continue;
+            }
+            if let Some(id) = titles::find_id_by_metadata_source(
+                &state.db,
+                &provider.source,
+                &provider.mangaupdates_id,
+            )
+            .await?
+            {
+                owners.insert(id);
+            }
+        }
+        if owners.len() == 1 {
+            existing = owners.into_iter().next();
         }
     }
 
@@ -1312,9 +1287,11 @@ async fn add(
     titles::insert_user_title_if_absent(&state.db, &claims.user_id, &title_id).await?;
 
     if let (Some(source), Some(external_id)) = (&meta_source, &meta_source_id) {
-        if let Some(mut catalog) = state.trending.find(source, external_id) {
-            let providers = std::mem::take(&mut catalog.catalog_metadata);
-            for mut provider in std::iter::once(catalog).chain(providers) {
+        if !providers.is_empty() {
+            for mut provider in providers {
+                if provider.is_explicit && !claims.allow_explicit {
+                    continue;
+                }
                 let known = titles::find_id_by_metadata_source(
                     &state.db,
                     &provider.source,

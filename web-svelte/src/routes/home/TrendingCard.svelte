@@ -2,7 +2,12 @@
   import { contentType, t } from "../../lib/i18n.svelte"
   import { api, type SearchResult } from '../../lib/api'
 
-  let { result, onClick }: { result: SearchResult; onClick: () => void } = $props()
+  import { catalogItem } from '../../lib/catalog.svelte'
+
+  let { result: initial, onClick }: { result: SearchResult; onClick: () => void } = $props()
+  let card: HTMLDivElement | undefined = $state()
+  const item = catalogItem(() => initial, () => card)
+  const result = $derived(item.current)
 
   let failed = $state(false)
   const src = $derived(failed ? '' : result.cover_url ? api.proxyImageUrl(result.cover_url) : '')
@@ -13,7 +18,7 @@
   }
 </script>
 
-<div data-nav role="button" tabindex="0" class="shrink-0 w-36 cursor-pointer group" onclick={onClick} onkeydown={handleKeydown}>
+<div bind:this={card} data-nav role="button" tabindex="0" class="shrink-0 w-36 cursor-pointer group" onclick={onClick} onkeydown={handleKeydown}>
   <div class="relative rounded-xl overflow-hidden aspect-[2/3] transition-all duration-300 group-hover:scale-[1.04] group-hover:shadow-[0_0_20px_rgba(139,92,246,0.35)]">
     {#if coverLoading}
       <div class="w-full h-full bg-muted animate-pulse"></div>

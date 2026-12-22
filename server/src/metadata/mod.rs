@@ -12,6 +12,7 @@
 //! Not ported.
 
 pub mod anilist;
+pub mod language;
 pub mod mangadex;
 pub mod mangaupdates;
 pub mod novelupdates;
@@ -98,21 +99,14 @@ async fn enrich_known_sources(
             continue;
         }
         let _permit = state.metadata_requests.acquire().await?;
-        let result = match source.as_str() {
-            "mangadex" => mangadex::detail(&state.http, &state.config.mangadex_meta_url, &id)
-                .await
-                .map(|(titles, anilist_id)| {
-                    if let Some(id) = anilist_id.filter(|_| !known_anilist) {
-                        targets.push_back(("anilist".into(), id));
-                    }
-                    titles
-                }),
-            "anilist" => anilist::detail(&state.http, &state.config.anilist_url, &id).await,
-            "mangaupdates" => import_mangaupdates(state, title_id, &id).await,
-            _ => import_plugin(state, title_id, &source, &id).await,
-        };
+        let result = fetch_payload(state, Some(title_id), &source, &id).await;
         match result {
-            Ok(candidates) => {
+            Ok((candidates, links)) => {
+                targets.extend(
+                    links
+                        .into_iter()
+                        .filter(|(source, _)| source != "anilist" || !known_anilist),
+                );
                 values::save(&state.db, title_id, &source, &id, candidates).await?;
                 if !targets.is_empty() {
                     tokio::time::sleep(Duration::from_millis(750)).await;
@@ -126,9 +120,32 @@ async fn enrich_known_sources(
     Ok(())
 }
 
+/// Fetch metadata for an established provider identity. Library callers may
+/// additionally update their canonical record with cover and bibliographic data.
+pub async fn fetch_payload(
+    state: &AppState,
+    title_id: Option<&str>,
+    source: &str,
+    id: &str,
+) -> anyhow::Result<(Payload, Vec<(String, String)>)> {
+    let mut links = Vec::new();
+    let payload = match source {
+        "mangadex" => {
+            let (payload, anilist) =
+                mangadex::detail(&state.http, &state.config.mangadex_meta_url, id).await?;
+            links.extend(anilist.map(|id| ("anilist".into(), id)));
+            payload
+        }
+        "anilist" => anilist::detail(&state.http, &state.config.anilist_url, id).await?,
+        "mangaupdates" => import_mangaupdates(state, title_id, id).await?,
+        _ => import_plugin(state, title_id, source, id).await?,
+    };
+    Ok((payload, links))
+}
+
 async fn import_mangaupdates(
     state: &AppState,
-    title_id: &str,
+    title_id: Option<&str>,
     id: &str,
 ) -> anyhow::Result<Payload> {
     let id = id.parse()?;
@@ -140,7 +157,7 @@ async fn import_mangaupdates(
     let Some(series) = response else {
         return Ok(Payload::default());
     };
-    if let Some(cover) = &series.cover_url {
+    if let (Some(title_id), Some(cover)) = (title_id, &series.cover_url) {
         titles::set_cover_url_if_absent(&state.db, title_id, cover).await?;
     }
     Ok(Payload {
@@ -168,46 +185,32 @@ async fn import_mangaupdates(
 
 async fn import_plugin(
     state: &AppState,
-    title_id: &str,
+    title_id: Option<&str>,
     source: &str,
     id: &str,
 ) -> anyhow::Result<Payload> {
-    let source_languages = crate::sources::configured_languages(&state.db, source, true).await?;
-    let url = format!(
-        "{}/{}/manga/{}/meta",
-        state.config.plugin_host_url.trim_end_matches('/'),
-        urlencoding::encode(source),
-        urlencoding::encode(id)
-    );
-    let mut request = state.http.get(url);
-    if let Some(languages) = source_languages {
-        request = request.query(&[("languages", languages.join(","))]);
-    }
-    let response = request.timeout(Duration::from_secs(15)).send().await?;
-    if response.status() == reqwest::StatusCode::NOT_FOUND {
+    let Some(mut metadata) = plugin_metadata(state, source, id).await? else {
         return Ok(Payload::default());
-    }
-    let mut metadata = response
-        .error_for_status()?
-        .json::<crate::discover::SourceSearchHit>()
-        .await?;
-    if let Some(cover) = metadata.cover_url.as_deref().map(str::trim) {
-        if reqwest::Url::parse(cover)
-            .is_ok_and(|url| matches!(url.scheme(), "http" | "https") && url.has_host())
-        {
-            titles::set_cover_url_if_absent(&state.db, title_id, cover).await?;
+    };
+    if let Some(title_id) = title_id {
+        if let Some(cover) = metadata.cover_url.as_deref().map(str::trim) {
+            if reqwest::Url::parse(cover)
+                .is_ok_and(|url| matches!(url.scheme(), "http" | "https") && url.has_host())
+            {
+                titles::set_cover_url_if_absent(&state.db, title_id, cover).await?;
+            }
         }
-    }
-    if metadata.author.is_some() || metadata.tags.is_some() {
-        titles::coalesce_update_title(
-            &state.db,
-            title_id,
-            None,
-            metadata.author.as_deref(),
-            metadata.year.map(i64::from),
-            metadata.tags.as_deref(),
-        )
-        .await?;
+        if metadata.author.is_some() || metadata.tags.is_some() {
+            titles::coalesce_update_title(
+                &state.db,
+                title_id,
+                None,
+                metadata.author.as_deref(),
+                metadata.year.map(i64::from),
+                metadata.tags.as_deref(),
+            )
+            .await?;
+        }
     }
     let fallback = crate::sources::metadata_language(
         &state.db,
@@ -228,6 +231,33 @@ async fn import_plugin(
         metadata.title_language = Some("ru".into());
     }
     Ok(metadata.into_metadata(source, fallback.as_deref()))
+}
+
+pub(crate) async fn plugin_metadata(
+    state: &AppState,
+    source: &str,
+    id: &str,
+) -> anyhow::Result<Option<crate::discover::SourceSearchHit>> {
+    let source_languages = crate::sources::configured_languages(&state.db, source, true).await?;
+    let url = format!(
+        "{}/{}/manga/{}/meta",
+        state.config.plugin_host_url.trim_end_matches('/'),
+        urlencoding::encode(source),
+        urlencoding::encode(id)
+    );
+    let mut request = state.http.get(url);
+    if let Some(languages) = source_languages {
+        request = request.query(&[("languages", languages.join(","))]);
+    }
+    let response = request.timeout(Duration::from_secs(42)).send().await?;
+    if response.status() == reqwest::StatusCode::NOT_FOUND {
+        return Ok(None);
+    }
+    let metadata = response
+        .error_for_status()?
+        .json::<crate::discover::SourceSearchHit>()
+        .await?;
+    Ok(Some(metadata))
 }
 
 pub async fn refresh_loop(state: AppState) {
