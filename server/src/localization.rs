@@ -41,6 +41,13 @@ pub fn validate_language(value: &str) -> AppResult<String> {
 }
 
 impl Preferences {
+    pub fn languages(&self) -> impl Iterator<Item = &str> {
+        self.preferred_metadata_language
+            .iter()
+            .chain(&self.metadata_language_priority)
+            .map(String::as_str)
+    }
+
     pub async fn load(pool: &SqlitePool, user_id: &str) -> sqlx::Result<Self> {
         let row: Option<(Option<String>, String)> = sqlx::query_as(
             "SELECT preferred_metadata_language, metadata_language_priority
@@ -102,8 +109,10 @@ pub struct LocalizedTitle {
     pub user_managed: bool,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 pub struct ImportedTitle {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
     pub title: String,
     pub language: Option<String>,
     #[serde(default)]
@@ -182,13 +191,11 @@ impl TitleNames {
             None => {}
         }
         preferences
-            .preferred_metadata_language
-            .iter()
-            .chain(&preferences.metadata_language_priority)
+            .languages()
             .find_map(|code| {
                 self.aliases
                     .iter()
-                    .find(|a| a.language.as_ref() == Some(code))
+                    .find(|a| a.language.as_deref() == Some(code))
             })
             .map_or(canonical, |a| &a.alias)
     }

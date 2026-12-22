@@ -12,7 +12,7 @@ query ($search: String, $isAdult: Boolean) {
   Page(perPage: 25) {
     media(search: $search, type: MANGA, isAdult: $isAdult) {
       id
-      title { romaji english }
+      title { romaji english native }
       isAdult
       format
       countryOfOrigin
@@ -31,7 +31,7 @@ query ($country: CountryCode, $isAdult: Boolean, $perPage: Int) {
   Page(perPage: $perPage) {
     media(type: MANGA, sort: [TRENDING_DESC], countryOfOrigin: $country, isAdult: $isAdult) {
       id
-      title { romaji english }
+      title { romaji english native }
       isAdult
       format
       countryOfOrigin
@@ -56,6 +56,7 @@ query ($id: Int) {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct AniListSeries {
+    pub localized_titles: Vec<ImportedTitle>,
     pub source_id: String,
     pub title: String,
     pub description: Option<String>,
@@ -176,6 +177,7 @@ fn map_localized_titles(media: &Value) -> Vec<ImportedTitle> {
     ] {
         if let Some(title) = media["title"][field].as_str() {
             titles.push(ImportedTitle {
+                source: None,
                 title: title.to_owned(),
                 language: language.map(str::to_owned),
                 is_original,
@@ -193,6 +195,7 @@ fn map_localized_titles(media: &Value) -> Vec<ImportedTitle> {
             .any(|candidate| candidate.title.trim() == title.trim())
         {
             titles.push(ImportedTitle {
+                source: None,
                 title: title.to_owned(),
                 language: None,
                 is_original: false,
@@ -275,6 +278,7 @@ pub(crate) fn map_entry(item: &Value) -> Option<AniListSeries> {
         .unwrap_or(false);
 
     Some(AniListSeries {
+        localized_titles: map_localized_titles(item),
         source_id: id,
         title,
         description,

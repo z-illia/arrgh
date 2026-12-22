@@ -3,6 +3,11 @@ import type { AppSettings, Chapter, Title, PaginatedTitle, ReadProgress, SyncLog
 export interface SearchResult {
   mangaupdates_id: string
   title: string
+  display_title?: string | null
+  original_title?: string | null
+  source_label?: string | null
+  matched_sources?: string[]
+  localized_titles?: { title: string; language: string | null; is_original: boolean; source?: string }[]
   description: string | null
   cover_url: string | null
   status: string
@@ -285,9 +290,11 @@ async function searchMangaStream(
   q: string,
   onEvent: (e: StreamEvent) => void,
   signal: AbortSignal,
+  source = 'all',
 ): Promise<void> {
   const url = new URL(base() + '/api/discover/stream', window.location.href)
   url.searchParams.set('q', q)
+  url.searchParams.set('source', source)
   const res = await fetch(url, { headers: authHeaders(), signal })
   handle401(res.status)
   if (!res.ok || !res.body) throw new Error(`${res.status} ${res.statusText}`)
@@ -375,8 +382,9 @@ export const api = {
   updateProgress: (chapterId: string, currentPage: number, completed: boolean) =>
     put<ReadProgress>(`/api/progress/${chapterId}`, { current_page: currentPage, completed }),
 
-  searchManga: (q: string) =>
-    get<SearchResult[]>('/api/discover', { q }),
+  searchManga: (q: string, source = 'all') =>
+    get<SearchResult[]>('/api/discover', { q, source }),
+  getDiscoverSources: () => get<SourceInfo[]>('/api/discover/sources'),
   searchMangaStream,
 
   getTrending: () => get<SearchResult[]>('/api/discover/trending/manga'),
@@ -390,6 +398,7 @@ export const api = {
       mangaupdates_id: result.mangaupdates_id,
       source: result.source,
       title: result.title,
+      localized_titles: result.localized_titles,
       description: result.description,
       cover_url: result.cover_url,
       status: result.status,

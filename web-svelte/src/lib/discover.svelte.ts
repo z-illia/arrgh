@@ -11,7 +11,9 @@ export type SourceProgress = { status: typeof SEARCHING | SourceStatus; count?: 
 
 export class DiscoverStore {
   query = $state('')
-  #submitted = $state('')
+  searchSource = $state('all')
+  installedSources = $state<SourceInfo[]>([])
+  #submitted = $state<{ query: string; source: string }>()
 
   data = $state<SearchResult[] | undefined>(undefined)
   isFetching = $state(false)
@@ -42,8 +44,8 @@ export class DiscoverStore {
 
   constructor() {
     $effect(() => {
-      const q = this.#submitted
-      if (!q) return
+      const submitted = this.#submitted
+      if (!submitted) return
       const gen = ++this.#gen
       const ctrl = new AbortController()
       let collapse: ReturnType<typeof setTimeout> | undefined
@@ -55,9 +57,6 @@ export class DiscoverStore {
       this.sources = []
       this.sourceState = new Map()
 
-      // Buffered here, not committed to `this.data` until the stream's `done` —
-      // results (including source-fallback) only render once every leg has
-      // actually settled, not mid-search.
       let pending: SearchResult[] | undefined
 
       const finish = (error: string | null) => {
@@ -71,7 +70,7 @@ export class DiscoverStore {
       // synchronously; they must not become dependencies of this effect.
       untrack(() => api
         .searchMangaStream(
-          q,
+          submitted.query,
           (e) => {
             if (gen !== this.#gen) return
             if (e.type === 'sources') {
@@ -80,11 +79,13 @@ export class DiscoverStore {
             } else if (e.type === 'source') {
               this.sourceState = new Map(this.sourceState).set(e.key, { status: e.status, count: e.count })
               pending = e.results
+              if (pending.length) this.data = pending
             } else {
               finish(e.ok ? null : DISCOVERY_FAILED)
             }
           },
           ctrl.signal,
+          submitted.source,
         )
         .then(() => {
           // Stream closed without a `done` event (connection dropped).
@@ -102,6 +103,14 @@ export class DiscoverStore {
         clearTimeout(collapse)
       }
     })
+  }
+
+  async loadSources() {
+    try {
+      this.installedSources = await api.getDiscoverSources()
+    } catch {
+      this.installedSources = []
+    }
   }
 
   setContentTypeFilter(v: string | undefined) {
@@ -126,6 +135,6 @@ export class DiscoverStore {
 
   submit() {
     const q = this.query.trim()
-    if (q) this.#submitted = q
+    if (q) this.#submitted = { query: q, source: this.searchSource }
   }
 }

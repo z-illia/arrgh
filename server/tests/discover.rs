@@ -382,36 +382,121 @@ async fn search_fallback_skipped_when_no_source_configured_for_the_content_type(
         .all(|r| r["via_source"] != true));
 }
 
-// spec: 036/FR-002
 #[tokio::test]
-async fn search_never_queries_sources_when_an_authority_already_hit() {
-    let (mock, recorded) = common::start_recording_mock(&[(
-        "POST /series/search",
-        200,
-        r#"{"results":[{"record":{"series_id":"555","title":"Solo Leveling","type":"Manga","status":"Complete"}}]}"#,
-    )])
-    .await;
+async fn discover_scopes_rank_and_deduplicate_localized_titles_in_both_endpoints() {
+    let (mock, recorded) = common::start_recording_mock(&[
+        ("POST /series/search", 200, r#"{"results":[
+          {"record":{"series_id":1,"title":"Angel Magic","type":"Manga"}},
+          {"record":{"series_id":2,"title":"A Returner's Magic Should Be Special","type":"Manga",
+            "associated":[{"title":"Магія того, хто повернувся, має бути особливою"}]}}
+        ]}"#),
+        ("GET /comx/search", 200, r#"[
+          {"id":"comx-1","title":"Магия вернувшегося должна быть особенной",
+           "localized_title":"Магия вернувшегося должна быть особенной",
+           "aliases":["A Returner's Magic Should Be Special","Магія того, хто повернувся, має бути особливою"]},
+          {"id":"comx-1","title":"A Returner's Magic Should Be Special"}
+        ]"#),
+    ]).await;
     let state = common::build_discover_state(&mock).await;
-    // A source configured for "manga" — if fallback ran for manga (it must not, since
-    // mangaupdates already found something), this would be hit and recorded.
-    common::seed_external_source(&state, "some-manga-source", "manga", 100).await;
+    common::seed_external_source(&state, "comx", "manga,manhwa", 100).await;
     let admin = common::seed_user(&state, "admin", "admin", true).await;
     let token = common::token_for(&admin);
     let app = arrgh_server::api::router(state);
+    let (status, choices) = send(&app, "GET", "/api/discover/sources", Some(&token), None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(choices[0]["key"], "source:comx");
 
-    let (_, body) = send(&app, "GET", "/api/discover?q=solo", Some(&token), None).await;
-    assert!(body
+    let (status, _) = send(&app, "PUT", "/api/settings/metadata", Some(&token),
+        Some(json!({"preferred_metadata_language":"ru","metadata_language_priority":["uk","ru","en","ja"]}))).await;
+    assert_eq!(status, StatusCode::OK);
+
+    for q in ["магия вернувшегося", "Магія того", "Returner's Magic"] {
+        let term = urlencoding::encode(q);
+        let url = format!("/api/discover?q={term}");
+        let (status, body) = send(&app, "GET", &url, Some(&token), None).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body.as_array().unwrap().len(), 1, "{q}: {body}");
+        assert_eq!(
+            body[0]["display_title"],
+            "Магия вернувшегося должна быть особенной"
+        );
+        assert!(body[0]["localized_titles"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|alias| alias["source"] == "comx" && alias["language"] == "ru"));
+        let (_, lines) = stream(
+            &app,
+            &format!("/api/discover/stream?q={term}"),
+            Some(&token),
+        )
+        .await;
+        assert_eq!(source_event(&lines, "source:comx").1["status"], "found");
+        assert_eq!(
+            lines
+                .iter()
+                .rev()
+                .find(|(_, event)| event["type"] == "source")
+                .unwrap()
+                .1["results"],
+            body
+        );
+    }
+
+    recorded.lock().unwrap().clear();
+    let (status, direct) = send(
+        &app,
+        "GET",
+        "/api/discover?q=returner&source=source%3Acomx",
+        Some(&token),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(direct.as_array().unwrap().len(), 1);
+    assert_eq!(direct[0]["source"], "comx");
+    assert_eq!(
+        recorded
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(_, path, _)| path.clone())
+            .collect::<Vec<_>>(),
+        ["/comx/search"]
+    );
+
+    recorded.lock().unwrap().clear();
+    let (status, _) = send(
+        &app,
+        "GET",
+        "/api/discover?q=returner&source=metadata",
+        Some(&token),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(!recorded
+        .lock()
+        .unwrap()
+        .iter()
+        .any(|(_, path, _)| path == "/comx/search"));
+
+    let (status, added) = send(
+        &app,
+        "POST",
+        "/api/discover/add",
+        Some(&token),
+        Some(direct[0].clone()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(added["title"], "Магия вернувшегося должна быть особенной");
+    assert!(added["localized_titles"]
         .as_array()
         .unwrap()
         .iter()
-        .all(|r| r["via_source"] != true));
-    let seen = recorded.lock().unwrap();
-    assert!(
-        !seen
-            .iter()
-            .any(|(_, path, _)| path.contains("some-manga-source")),
-        "no source should be queried for a content type an authority already answered"
-    );
+        .any(|name| name["source"] == "comx"
+            && name["alias"] == "Магія того, хто повернувся, має бути особливою"));
 }
 
 // spec: 036/FR-005
@@ -1637,15 +1722,8 @@ async fn stream_final_results_equal_one_shot() {
     assert_eq!(last.1["results"], one_shot);
 }
 
-/// Source-fallback (spec 036) is wired into `search()` but was missed on
-/// `search_stream()` — the endpoint the web UI actually calls exclusively —
-/// until this test caught the gap. Mirrors
-/// `search_falls_back_to_a_source_when_every_novel_authority_is_empty` but
-/// against `/stream`, asserting the extra `source_fallback` event arrives
-/// before `done`.
-// spec: 036/FR-001
 #[tokio::test]
-async fn stream_falls_back_to_a_source_when_every_novel_authority_is_empty() {
+async fn stream_reports_the_direct_source_when_authorities_are_empty() {
     let (mock, _recorded) = common::start_recording_mock(&[
         ("POST /series/search", 200, "{}"),
         ("GET /novelfull/search", 200, NOVELFULL_HIT),
@@ -1667,8 +1745,8 @@ async fn stream_falls_back_to_a_source_when_every_novel_authority_is_empty() {
 
     let fallback_idx = lines
         .iter()
-        .position(|(_, e)| e["type"] == "source" && e["key"] == "source_fallback")
-        .expect("a source_fallback event before done");
+        .position(|(_, e)| e["type"] == "source" && e["key"] == "source:novelfull")
+        .expect("a direct source event before done");
     let done_idx = lines.iter().position(|(_, e)| e["type"] == "done").unwrap();
     assert!(fallback_idx < done_idx);
 
@@ -1677,7 +1755,7 @@ async fn stream_falls_back_to_a_source_when_every_novel_authority_is_empty() {
         .unwrap()
         .iter()
         .find(|r| r["source"] == "novelfull")
-        .expect("novelfull hit present in the fallback event's results");
+        .expect("novelfull hit present in the direct source event's results");
     assert_eq!(hit["title"], "A Dragon against the Whole World");
     assert_eq!(hit["via_source"], true);
 }

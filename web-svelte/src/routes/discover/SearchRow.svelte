@@ -38,10 +38,14 @@
   {/if}
 
   <div class="flex-1 min-w-0 space-y-1.5">
-    <p class="font-medium text-sm leading-tight line-clamp-2">{result.title}</p>
+    <p class="font-medium text-sm leading-tight line-clamp-2">{result.display_title ?? result.title}</p>
+    {#if result.original_title && result.original_title !== (result.display_title ?? result.title)}
+      <p class="text-xs text-muted-foreground">{result.original_title}</p>
+    {/if}
 
     <div class="flex gap-1.5 flex-wrap items-center">
       <ContentTypePill type={result.content_type} />
+      <span class="text-xs text-muted-foreground">{result.matched_sources?.join(', ') || result.source_label || result.source}</span>
       {#if result.is_explicit}
         <span class="inline-flex items-center px-1.5 py-px rounded text-[10px] font-bold bg-red-500/15 text-red-400">18+</span>
       {/if}
@@ -52,7 +56,7 @@
         <span
           data-testid="via-source-badge"
           class="inline-flex items-center px-1.5 py-px rounded text-[10px] font-bold bg-muted text-muted-foreground"
-          title="Found by searching {result.source} directly — no metadata authority catalogs this title"
+          title="Found by searching {result.source_label ?? result.source} directly"
         >
           Found via source
         </span>

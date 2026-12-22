@@ -11,6 +11,7 @@ pub const DEFAULT_BASE: &str = "https://api.mangadex.org";
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct MangaDexSeries {
+    pub localized_titles: Vec<ImportedTitle>,
     pub source_id: String,
     pub title: String,
     pub description: Option<String>,
@@ -87,6 +88,7 @@ fn map_localized_titles(attributes: &Value) -> Vec<ImportedTitle> {
             let is_original = !original_recorded && original == Some(language.as_str());
             original_recorded |= is_original;
             Some(ImportedTitle {
+                source: None,
                 title: title.to_owned(),
                 language: Some(language.clone()),
                 is_original,
@@ -149,6 +151,7 @@ pub(crate) fn map_entry(item: &Value) -> Option<MangaDexSeries> {
         });
 
     Some(MangaDexSeries {
+        localized_titles: map_localized_titles(attrs),
         source_id: id,
         title,
         description,

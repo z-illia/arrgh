@@ -10,12 +10,20 @@
 use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
 
+use crate::localization::{ImportedTitle, Preferences};
 use crate::{chapters, content, sources, titles};
 
 #[derive(Clone, Debug, Serialize, Deserialize, Default)]
 pub struct DiscoverResult {
     pub mangaupdates_id: String,
     pub title: String,
+    #[serde(default)]
+    pub localized_titles: Vec<ImportedTitle>,
+    pub display_title: Option<String>,
+    pub original_title: Option<String>,
+    pub source_label: Option<String>,
+    #[serde(default)]
+    pub matched_sources: Vec<String>,
     pub description: Option<String>,
     pub cover_url: Option<String>,
     pub status: String,
@@ -89,35 +97,166 @@ pub fn filter_mu_scope(results: Vec<DiscoverResult>) -> Vec<DiscoverResult> {
         .collect()
 }
 
-pub fn deduplicate(results: Vec<DiscoverResult>) -> Vec<DiscoverResult> {
-    let mut groups: Vec<(String, String, Vec<DiscoverResult>)> = Vec::new();
-    for r in results {
-        let key_title = normalize_title(&r.title);
-        let key_ct = r.content_type.to_lowercase();
-        if let Some(g) = groups
-            .iter_mut()
-            .find(|(t, c, _)| *t == key_title && *c == key_ct)
-        {
-            g.2.push(r);
-        } else {
-            groups.push((key_title, key_ct, vec![r]));
+impl DiscoverResult {
+    pub fn names(&self) -> impl Iterator<Item = &str> {
+        std::iter::once(self.title.as_str())
+            .chain(self.localized_titles.iter().map(|name| name.title.as_str()))
+    }
+
+    pub fn matches_phrase(&self, normalized_query: &str) -> bool {
+        self.names()
+            .any(|name| relevance(&normalize_title(name), normalized_query) > 0)
+    }
+
+    pub fn localize(&mut self, preferences: &Preferences, query: &str) {
+        let query = normalize_title(query);
+        self.display_title = preferences
+            .languages()
+            .find_map(|code| {
+                self.localized_titles
+                    .iter()
+                    .filter(|name| name.language.as_deref() == Some(code))
+                    .max_by_key(|name| relevance(&normalize_title(&name.title), &query))
+            })
+            .or_else(|| {
+                self.localized_titles.iter().find(|name| {
+                    relevance(&normalize_title(&name.title), &query)
+                        > relevance(&normalize_title(&self.title), &query)
+                })
+            })
+            .map(|name| name.title.clone())
+            .or_else(|| Some(self.title.clone()));
+        self.original_title = self
+            .localized_titles
+            .iter()
+            .find(|name| name.is_original)
+            .map(|name| name.title.clone());
+    }
+}
+
+fn relevance(name: &str, query: &str) -> u8 {
+    if name.is_empty() || query.is_empty() {
+        return 0;
+    }
+    if name == query {
+        return 4;
+    }
+    if name
+        .strip_prefix(query)
+        .is_some_and(|rest| rest.starts_with(' '))
+    {
+        return 3;
+    }
+    let words: Vec<_> = name.split_whitespace().collect();
+    let query_words: Vec<_> = query.split_whitespace().collect();
+    if query_words.len() <= words.len()
+        && words
+            .windows(query_words.len())
+            .any(|part| part == query_words)
+    {
+        return 2;
+    }
+    u8::from(query_words.iter().all(|word| words.contains(word)))
+}
+
+struct ResultGroup {
+    result: DiscoverResult,
+    identities: Vec<(String, String)>,
+    names: std::collections::HashSet<String>,
+}
+
+impl ResultGroup {
+    fn new(result: DiscoverResult) -> Self {
+        let names = result
+            .names()
+            .map(normalize_title)
+            .filter(|name| !name.is_empty())
+            .collect();
+        let identities = vec![(result.source.clone(), result.mangaupdates_id.clone())];
+        Self {
+            result,
+            identities,
+            names,
         }
     }
 
-    groups
-        .into_iter()
-        .map(|(_, content_type, mut items)| {
-            if items.len() == 1 {
-                return items.pop().unwrap();
+    fn matches(&self, other: &Self) -> bool {
+        let mut same_id = false;
+        for (source, id) in &self.identities {
+            for (_, other_id) in other.identities.iter().filter(|(key, _)| key == source) {
+                if id.is_empty() || id != other_id {
+                    // Distinct matches from the same catalog can share aliases.
+                    return false;
+                }
+                same_id = true;
             }
-            let designated = designated_authority(&content_type);
-            let idx = items
-                .iter()
-                .position(|r| r.source == designated)
-                .unwrap_or(0);
-            items.into_iter().nth(idx).unwrap()
-        })
-        .collect()
+        }
+        let comics = |kind: &str| {
+            matches!(
+                kind,
+                content::MANGA | content::MANHWA | content::MANHUA | "one-shot"
+            )
+        };
+        let a = &self.result;
+        let b = &other.result;
+        let same_kind = a.content_type.eq_ignore_ascii_case(&b.content_type)
+            || ((a.via_source || b.via_source)
+                && comics(&a.content_type)
+                && comics(&b.content_type));
+        same_id || (same_kind && !self.names.is_disjoint(&other.names))
+    }
+
+    fn merge(&mut self, other: Self) {
+        self.identities.extend(other.identities);
+        self.names.extend(other.names);
+        let item = &mut self.result;
+        let mut hit = other.result;
+        let designated = designated_authority(&hit.content_type);
+        if (item.via_source && !hit.via_source)
+            || (hit.source == designated && item.source != designated && !hit.via_source)
+        {
+            std::mem::swap(item, &mut hit);
+        }
+        if item.title != hit.title {
+            hit.localized_titles.push(ImportedTitle {
+                source: Some(hit.source),
+                title: hit.title,
+                language: None,
+                is_original: false,
+            });
+        }
+        for name in hit.localized_titles {
+            if !item.localized_titles.contains(&name) {
+                item.localized_titles.push(name);
+            }
+        }
+        for source in hit.matched_sources {
+            if !item.matched_sources.contains(&source) {
+                item.matched_sources.push(source);
+            }
+        }
+        item.is_explicit |= hit.is_explicit;
+        if item.cover_url.is_none() {
+            item.cover_url = hit.cover_url;
+        }
+    }
+}
+
+pub fn deduplicate(results: Vec<DiscoverResult>) -> Vec<DiscoverResult> {
+    let mut groups: Vec<ResultGroup> = Vec::new();
+    for result in results {
+        let mut incoming = ResultGroup::new(result);
+        let mut insert_at = groups.len();
+        // A hit with multiple aliases can connect results from two catalogs.
+        while let Some(index) = groups.iter().position(|group| group.matches(&incoming)) {
+            insert_at = insert_at.min(index);
+            let mut earlier = groups.remove(index);
+            earlier.merge(incoming);
+            incoming = earlier;
+        }
+        groups.insert(insert_at, incoming);
+    }
+    groups.into_iter().map(|group| group.result).collect()
 }
 
 /// Merge fan-out results: nhentai-upgrade pass, dedup, then sort by exact
@@ -159,7 +298,12 @@ pub fn merge_fan_out(results: Vec<DiscoverResult>, query: &str) -> Vec<DiscoverR
     let norm_query = normalize_title(query);
     deduped.sort_by_key(|r| {
         (
-            normalize_title(&r.title) != norm_query,
+            std::cmp::Reverse(
+                r.names()
+                    .map(|name| relevance(&normalize_title(name), &norm_query))
+                    .max()
+                    .unwrap_or(0),
+            ),
             AUTHORITY_ORDER
                 .iter()
                 .position(|a| *a == r.source)
@@ -169,24 +313,20 @@ pub fn merge_fan_out(results: Vec<DiscoverResult>, query: &str) -> Vec<DiscoverR
     deduped
 }
 
-/// Which of `content::CONTENT_TYPES` have zero entries in `results` (spec 036/FR-001) — the
-/// content types source-fallback should be attempted for. `hentai` is only ever considered when
-/// `allow_explicit`, matching the existing nhentai leg's own gating.
-pub fn empty_content_types(results: &[DiscoverResult], allow_explicit: bool) -> Vec<&'static str> {
-    content::CONTENT_TYPES
-        .into_iter()
-        .filter(|ct| *ct != content::HENTAI || allow_explicit)
-        .filter(|ct| !results.iter().any(|r| r.content_type == *ct))
-        .collect()
-}
-
 /// One source plugin's raw `/search` JSON hit — same fields `match_sources` already tolerates
 /// being absent, plus the richer optional ones this codebase's source plugins already return
 /// (novelfull et al.) for a normal search response.
-#[derive(serde::Deserialize)]
+#[derive(Default, serde::Deserialize)]
 pub struct SourceSearchHit {
     pub id: Option<String>,
     pub title: Option<String>,
+    pub localized_title: Option<String>,
+    pub content_type: Option<String>,
+    pub is_explicit: Option<bool>,
+    #[serde(default)]
+    pub aliases: Vec<String>,
+    #[serde(default)]
+    pub localized_titles: Vec<ImportedTitle>,
     pub description: Option<String>,
     pub cover_url: Option<String>,
     pub status: Option<String>,
@@ -207,16 +347,48 @@ pub fn source_hit_to_result(
 ) -> Option<DiscoverResult> {
     let id = hit.id.filter(|s| !s.is_empty())?;
     let title = hit.title.filter(|s| !s.is_empty())?;
+    let mut names = hit.localized_titles;
+    if let Some(title) = hit.localized_title.filter(|value| !value.trim().is_empty()) {
+        names.push(ImportedTitle {
+            source: None,
+            title,
+            language: matches!(source_key, "comx" | "com-x").then(|| "ru".to_owned()),
+            is_original: false,
+        });
+    }
+    names.extend(
+        hit.aliases
+            .into_iter()
+            .filter(|a| !a.trim().is_empty())
+            .map(|title| ImportedTitle {
+                source: None,
+                title,
+                language: None,
+                is_original: false,
+            }),
+    );
     Some(DiscoverResult {
         mangaupdates_id: id,
-        title,
+        title: if matches!(source_key, "comx" | "com-x") {
+            names
+                .iter()
+                .find(|name| name.language.as_deref() == Some("ru"))
+                .map_or(title, |name| name.title.clone())
+        } else {
+            title
+        },
+        localized_titles: names,
+        is_explicit: hit.is_explicit.unwrap_or_default(),
         description: hit.description,
         cover_url: hit.cover_url,
         status: hit.status.unwrap_or_else(|| "unknown".to_string()),
         author: hit.author,
         year: hit.year,
         tags: hit.tags,
-        content_type: content_type.to_string(),
+        content_type: hit
+            .content_type
+            .filter(|ct| content::CONTENT_TYPES.contains(&ct.as_str()) || ct == "one-shot")
+            .unwrap_or_else(|| content_type.to_string()),
         source: source_key.to_string(),
         via_source: true,
         ..Default::default()
@@ -286,29 +458,53 @@ pub fn is_hentai_tag(tags: Option<&str>) -> bool {
 pub async fn check_in_library(
     pool: &SqlitePool,
     user_id: &str,
-    metadata_source: &str,
-    mu_id: &str,
-    title: &str,
-    content_type: &str,
-) -> sqlx::Result<(bool, Option<String>)> {
-    if !metadata_source.is_empty() && !mu_id.is_empty() {
-        if let Some(id) =
-            titles::find_owned_id_by_metadata_source(pool, user_id, metadata_source, mu_id).await?
+    result: &DiscoverResult,
+) -> sqlx::Result<Option<String>> {
+    if !result.source.is_empty() && !result.mangaupdates_id.is_empty() {
+        if let Some(id) = titles::find_owned_id_by_metadata_source(
+            pool,
+            user_id,
+            &result.source,
+            &result.mangaupdates_id,
+        )
+        .await?
         {
-            return Ok((true, Some(id)));
+            return Ok(Some(id));
+        }
+        let linked: Option<String> = sqlx::query_scalar(
+            "SELECT ts.title_id FROM title_sources ts JOIN user_titles ut ON ut.title_id = ts.title_id
+             WHERE ut.user_id = ? AND ts.source = ? AND ts.source_id = ? LIMIT 1",
+        ).bind(user_id).bind(&result.source).bind(&result.mangaupdates_id)
+            .fetch_optional(pool).await?;
+        if linked.is_some() {
+            return Ok(linked);
         }
     }
-    if !mu_id.is_empty() {
-        if let Some(id) = titles::find_owned_id_by_mangaupdates_id(pool, user_id, mu_id).await? {
-            return Ok((true, Some(id)));
+    if result.source == "mangaupdates" && !result.mangaupdates_id.is_empty() {
+        if let Some(id) =
+            titles::find_owned_id_by_mangaupdates_id(pool, user_id, &result.mangaupdates_id).await?
+        {
+            return Ok(Some(id));
         }
     }
-    let norm_title = normalize_title(title);
-    let owned = titles::list_owned_by_content_type(pool, user_id, content_type).await?;
-    if let Some((id, _)) = owned.iter().find(|(_, t)| normalize_title(t) == norm_title) {
-        return Ok((true, Some(id.clone())));
-    }
-    Ok((false, None))
+    let names: std::collections::HashSet<_> = result
+        .names()
+        .map(normalize_title)
+        .filter(|name| !name.is_empty())
+        .collect();
+    let owned =
+        titles::list_owned_names_by_content_type(pool, user_id, &result.content_type).await?;
+    // Ambiguous aliases can belong to several works in the same user's library.
+    let mut matching_ids = owned
+        .iter()
+        .filter(|(_, name)| names.contains(&normalize_title(name)))
+        .map(|(id, _)| id)
+        .collect::<std::collections::HashSet<_>>();
+    Ok(if matching_ids.len() == 1 {
+        matching_ids.drain().next().cloned()
+    } else {
+        None
+    })
 }
 
 // ── cover cache (`title_meta`) ───────────────────────────────────────────
@@ -727,30 +923,6 @@ mod tests {
         assert_eq!(designated_authority("unknown"), "mangaupdates");
     }
 
-    // spec: 036/FR-001
-    #[test]
-    fn empty_content_types_finds_only_the_gaps() {
-        let results = vec![
-            result("mangaupdates", "A", content::MANGA),
-            result("anilist", "B", content::MANHWA),
-        ];
-        let empty = empty_content_types(&results, false);
-        assert!(empty.contains(&content::MANHUA));
-        assert!(empty.contains(&content::NOVEL));
-        assert!(!empty.contains(&content::MANGA));
-        assert!(!empty.contains(&content::MANHWA));
-        assert!(!empty.contains(&content::HENTAI), "not explicit-allowed");
-    }
-
-    // spec: 036/FR-001
-    #[test]
-    fn empty_content_types_includes_hentai_only_when_explicit_allowed() {
-        let empty = empty_content_types(&[], true);
-        assert!(empty.contains(&content::HENTAI));
-        let empty = empty_content_types(&[], false);
-        assert!(!empty.contains(&content::HENTAI));
-    }
-
     // spec: 036/FR-001, 036/FR-006
     #[test]
     fn source_hit_to_result_maps_fields_and_marks_via_source() {
@@ -762,7 +934,7 @@ mod tests {
             status: Some("ongoing".to_string()),
             author: Some("Some Author".to_string()),
             year: None,
-            tags: None,
+            ..Default::default()
         };
         let r = source_hit_to_result(hit, "novelfull", content::NOVEL).unwrap();
         assert_eq!(r.mangaupdates_id, "dragon-slug");
@@ -784,7 +956,7 @@ mod tests {
             status: None,
             author: None,
             year: None,
-            tags: None,
+            ..Default::default()
         };
         assert!(source_hit_to_result(base, "novelfull", content::NOVEL).is_none());
     }

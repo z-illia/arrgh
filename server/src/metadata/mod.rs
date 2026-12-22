@@ -117,6 +117,7 @@ async fn import_mangaupdates(
     Ok(std::iter::once(series.title)
         .chain(series.associated_names)
         .map(|title| ImportedTitle {
+            source: None,
             title,
             language: None,
             is_original: false,
@@ -133,6 +134,9 @@ async fn linked_comx_titles(
     struct Metadata {
         #[serde(default)]
         localized_titles: Vec<ImportedTitle>,
+        title: Option<String>,
+        #[serde(default)]
+        aliases: Vec<String>,
     }
 
     let url = format!(
@@ -149,9 +153,26 @@ async fn linked_comx_titles(
     if response.status() == reqwest::StatusCode::NOT_FOUND {
         return Ok(Vec::new());
     }
-    Ok(response
-        .error_for_status()?
-        .json::<Metadata>()
-        .await?
-        .localized_titles)
+    let metadata = response.error_for_status()?.json::<Metadata>().await?;
+    if !metadata.localized_titles.is_empty() {
+        return Ok(metadata.localized_titles);
+    }
+
+    // Com-X 0.4 publishes the Russian catalog heading and untagged alternates.
+    Ok(metadata
+        .title
+        .into_iter()
+        .map(|title| ImportedTitle {
+            source: None,
+            title,
+            language: Some("ru".into()),
+            is_original: false,
+        })
+        .chain(metadata.aliases.into_iter().map(|title| ImportedTitle {
+            source: None,
+            title,
+            language: None,
+            is_original: false,
+        }))
+        .collect())
 }

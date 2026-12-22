@@ -1,0 +1,10 @@
+# Use after docker-compose.override.yml for the isolated local Compose project.
+services:
+  cloakbrowser:
+    ports: !reset []
+  arrgh:
+    image: arrgh-local/arrgh:discover
+  plugin-host:
+    environment:
+      LANGUAGES: "en,ru,uk"
+      COMX_MODE: "${ARRGH_LOCAL_COMX_MODE:-http}"

@@ -907,7 +907,7 @@ async fn localization_import_refresh_search_and_display_are_consistent() {
             "title":{"native":"原題","english":"English [Title]","romaji":"Gendai"},
             "synonyms":["Other title"]}}}"#),
         ("/series/42", 200, r#"{"title":"MangaUpdates title","associated":[{"title":"Українська назва"},{"title":"別名"}]}"#),
-        ("/com-x/manga/comx-1/meta", 200, r#"{"localized_titles":[{"title":"Русское издание","language":"ru"}]}"#),
+        ("/com-x/manga/comx-1/meta", 200, r#"{"title":"Русское издание","aliases":["Com-X alternate"]}"#),
         ("/mangadex/search", 200, r#"[{"id":"wrong","title":"Stable folder title"}]"#),
         ("/mangadex/manga/wrong/chapters", 200, r#"[{"source_id":"wrong-chapter","number":1.0}]"#),
     ]).await;

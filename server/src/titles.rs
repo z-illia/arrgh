@@ -827,18 +827,20 @@ pub async fn insert_user_title_if_absent(
     Ok(())
 }
 
-/// `(id, title)` for every title of `content_type` owned by `user_id` —
-/// feeds Discover's normalized-title library check (3rd tier of
-/// `CheckInLibraryAsync`; done in Rust rather than SQL since normalization
-/// isn't expressible as a SQL predicate).
-pub async fn list_owned_by_content_type(
+/// Library titles and alternate names for Discover's normalized-title lookup.
+pub async fn list_owned_names_by_content_type(
     pool: &SqlitePool,
     user_id: &str,
     content_type: &str,
 ) -> sqlx::Result<Vec<(String, String)>> {
     sqlx::query_as(
-        "SELECT t.id, t.title FROM titles t \
-         WHERE t.content_type = ? AND EXISTS(SELECT 1 FROM user_titles ut WHERE ut.user_id = ? AND ut.title_id = t.id)",
+        "WITH owned AS (
+             SELECT t.id, t.title FROM titles t JOIN user_titles ut ON ut.title_id = t.id
+             WHERE t.content_type = ? AND ut.user_id = ?
+         )
+         SELECT id, title FROM owned
+         UNION ALL
+         SELECT a.title_id, a.alias FROM title_aliases a JOIN owned ON owned.id = a.title_id",
     )
     .bind(content_type)
     .bind(user_id)

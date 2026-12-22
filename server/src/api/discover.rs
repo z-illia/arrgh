@@ -24,9 +24,9 @@ use crate::auth::Claims;
 use crate::content;
 use crate::discover::{self, DiscoverResult};
 use crate::error::{AppError, AppResult};
+use crate::localization::{self, ImportedTitle, Preferences};
 use crate::metadata;
 use crate::settings;
-use crate::sources;
 use crate::state::AppState;
 use crate::titles;
 
@@ -34,6 +34,7 @@ pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/", get(search))
         .route("/stream", get(search_stream))
+        .route("/sources", get(search_sources))
         .route("/trending/manga", get(trending_manga))
         .route("/trending/manhwa", get(trending_manhwa))
         .route("/trending/manhua", get(trending_manhua))
@@ -46,6 +47,7 @@ pub fn routes() -> Router<AppState> {
 #[derive(Deserialize)]
 struct SearchQuery {
     q: String,
+    source: Option<String>,
 }
 
 /// Per-source bound on every Discover search leg (spec 021). Generous on
@@ -74,21 +76,23 @@ async fn bounded<T>(
 type LegResult = Result<Vec<DiscoverResult>, LegError>;
 
 struct Leg {
-    key: &'static str,
-    label: &'static str,
+    key: String,
+    label: String,
     fut: BoxFuture<'static, LegResult>,
 }
 
 /// The Discover fan-out, one entry per queried authority in `AUTHORITY_ORDER`.
 /// nhentai is only included for explicit-enabled users.
-fn legs(state: &AppState, q: &str, allow_explicit: bool) -> Vec<Leg> {
+fn metadata_legs(state: &AppState, q: &str, allow_explicit: bool) -> Vec<Leg> {
     let cfg = &state.config;
     let limit = cfg.discover_source_timeout;
     let http = || state.http.clone();
     let q = || q.to_string();
-    let leg = |key, label, fut: BoxFuture<'static, anyhow::Result<Vec<DiscoverResult>>>| Leg {
-        key,
-        label,
+    let leg = |key: &str,
+               label: &str,
+               fut: BoxFuture<'static, anyhow::Result<Vec<DiscoverResult>>>| Leg {
+        key: key.into(),
+        label: label.into(),
         fut: bounded(limit, fut).boxed(),
     };
     let mut legs = vec![
@@ -160,117 +164,210 @@ fn seed_mu_covers(state: &AppState, mu_results: &[DiscoverResult]) {
     }
 }
 
+#[derive(sqlx::FromRow)]
+struct InstalledSource {
+    source_key: String,
+    name: String,
+    content_types: String,
+    default_explicit: bool,
+}
+
+async fn installed_sources(
+    state: &AppState,
+    allow_explicit: bool,
+) -> sqlx::Result<Vec<InstalledSource>> {
+    sqlx::query_as(
+        "SELECT source_key, name, content_types, default_explicit FROM external_sources
+         WHERE enabled = 1 AND source_key IS NOT NULL AND (? OR default_explicit = 0)
+         ORDER BY priority, name, source_key",
+    )
+    .bind(allow_explicit)
+    .fetch_all(&state.db)
+    .await
+}
+
+async fn search_sources(
+    claims: Claims,
+    State(state): State<AppState>,
+) -> AppResult<Json<Vec<SourceInfo>>> {
+    Ok(Json(
+        installed_sources(&state, claims.allow_explicit)
+            .await?
+            .into_iter()
+            .map(|source| SourceInfo {
+                key: format!("source:{}", source.source_key),
+                label: source.name,
+            })
+            .collect(),
+    ))
+}
+
+async fn search_legs(
+    state: &AppState,
+    query: &SearchQuery,
+    allow_explicit: bool,
+) -> AppResult<Vec<Leg>> {
+    let scope = query.source.as_deref().unwrap_or("all");
+    let mut legs = if matches!(scope, "all" | "metadata") {
+        metadata_legs(state, &query.q, allow_explicit)
+    } else {
+        Vec::new()
+    };
+    if scope == "metadata" {
+        return Ok(legs);
+    }
+    let mut seen = std::collections::HashSet::new();
+    for source in installed_sources(state, allow_explicit).await? {
+        let key = format!("source:{}", source.source_key);
+        if (scope != "all" && scope != key && scope != source.source_key)
+            || !seen.insert(key.clone())
+        {
+            continue;
+        }
+        // These authorities already use the plugin's search endpoint.
+        if scope == "all"
+            && matches!(
+                source.source_key.as_str(),
+                "royalroad" | "novelupdates" | "nhentai"
+            )
+        {
+            continue;
+        }
+        let label = source.name.clone();
+        let fut = bounded(
+            state.config.discover_source_timeout,
+            source_search(
+                state.http.clone(),
+                state.config.plugin_host_url.clone(),
+                source,
+                query.q.clone(),
+                allow_explicit,
+            ),
+        )
+        .boxed();
+        legs.push(Leg { key, label, fut });
+    }
+    if legs.is_empty() {
+        return Err(AppError::UnprocessableEntity(
+            "Search source is unavailable".into(),
+        ));
+    }
+    Ok(legs)
+}
+
 async fn search(
     claims: Claims,
     State(state): State<AppState>,
     Query(query): Query<SearchQuery>,
 ) -> AppResult<Json<Vec<DiscoverResult>>> {
     let outcomes = join_all(
-        legs(&state, &query.q, claims.allow_explicit)
+        search_legs(&state, &query, claims.allow_explicit)
+            .await?
             .into_iter()
-            .map(|l| async move { (l.key, l.fut.await) }),
+            .map(|leg| async move { (leg.key, leg.fut.await) }),
     )
     .await;
-
     let mut raw = Vec::new();
     let mut any_succeeded = false;
     for (key, outcome) in outcomes {
-        if let Ok(v) = outcome {
+        if let Ok(items) = outcome {
             any_succeeded = true;
             if key == "mangaupdates" {
-                seed_mu_covers(&state, &v);
+                seed_mu_covers(&state, &items);
             }
-            raw.extend(v);
+            raw.extend(items);
         }
     }
     if !any_succeeded {
         return Err(AppError::BadGateway);
     }
-
-    let mut merged = discover::merge_fan_out(raw, &query.q);
-    merged.extend(source_fallback_results(&state, &query.q, &merged, claims.allow_explicit).await);
-    let results = enrich_and_check_library(&state.db, &claims.user_id, merged).await?;
-    Ok(Json(results))
+    let preferences = Preferences::load(&state.db, &claims.user_id).await?;
+    Ok(Json(
+        search_results(&state, &claims, &preferences, raw, &query.q).await?,
+    ))
 }
 
-/// Source-fallback search (spec 036, #254): for every content type the authority fan-out came
-/// back with zero results for, query that content type's configured sources directly — the same
-/// list `discover::match_sources` already uses post-add — and return whatever they find, marked
-/// `via_source: true`. Bounded to the empty-content-type case only (FR-002): a content type an
-/// authority already answered never triggers a source query.
-async fn source_fallback_results(
+async fn search_results(
     state: &AppState,
+    claims: &Claims,
+    preferences: &Preferences,
+    mut raw: Vec<DiscoverResult>,
     query: &str,
-    already_found: &[DiscoverResult],
-    allow_explicit: bool,
-) -> Vec<DiscoverResult> {
-    let mut out = Vec::new();
-    for content_type in discover::empty_content_types(already_found, allow_explicit) {
-        let include_hentai = content_type == content::MANGA && allow_explicit;
-        let Ok(candidates) =
-            sources::matching_for_content_type(&state.db, content_type, include_hentai).await
-        else {
-            continue;
-        };
-        if candidates.is_empty() {
-            continue;
+) -> AppResult<Vec<DiscoverResult>> {
+    for item in &mut raw {
+        let label = item.source_label.get_or_insert_with(|| {
+            match item.source.as_str() {
+                "mangaupdates" => "MangaUpdates",
+                "anilist" => "AniList",
+                "mangadex" => "MangaDex",
+                "novelupdates" => "NovelUpdates",
+                "wuxiaworld" => "WuxiaWorld",
+                "royalroad" => "Royal Road",
+                other => other,
+            }
+            .to_owned()
+        });
+        item.matched_sources.push(label.clone());
+        for name in &mut item.localized_titles {
+            name.source = Some(item.source.clone());
+            name.language = name.language.as_deref().and_then(localization::language);
         }
-
-        let hits =
-            join_all(
-                candidates.into_iter().map(|(source_key, _priority)| {
-                    let http = state.http.clone();
-                    let plugin_host_url = state.config.plugin_host_url.clone();
-                    let q = query.to_string();
-                    async move {
-                        source_search(http, plugin_host_url, source_key, q, content_type).await
-                    }
-                }),
-            )
-            .await;
-
-        let content_type_results: Vec<DiscoverResult> = hits.into_iter().flatten().collect();
-        out.extend(discover::deduplicate(content_type_results));
     }
-    out
+    let mut items = discover::merge_fan_out(raw, query);
+    let normalized_query = discover::normalize_title(query);
+    if normalized_query.contains(' ') {
+        items.retain(|result| result.matches_phrase(&normalized_query));
+    }
+    let mut items = enrich_and_check_library(&state.db, &claims.user_id, items).await?;
+    for item in &mut items {
+        item.localize(preferences, query);
+    }
+    Ok(items)
 }
 
-/// One source's `GET {plugin_host}/{source}/search?q=...` leg — same URL shape and soft-fail
-/// behavior (timeout/connect/non-success status/unparseable body all just contribute zero
-/// results) as `discover::match_sources`'s existing post-add source search.
 async fn source_search(
     http: reqwest::Client,
     plugin_host_url: String,
-    source_key: String,
+    source: InstalledSource,
     q: String,
-    content_type: &str,
-) -> Vec<DiscoverResult> {
+    allow_explicit: bool,
+) -> anyhow::Result<Vec<DiscoverResult>> {
     let url = format!(
         "{}/{}/search?q={}",
         plugin_host_url.trim_end_matches('/'),
-        source_key,
+        urlencoding::encode(&source.source_key),
         urlencoding::encode(&q)
     );
-    let Ok(resp) = http.get(&url).send().await else {
-        return Vec::new();
-    };
-    if !resp.status().is_success() {
-        return Vec::new();
-    }
-    let Ok(hits) = resp.json::<Vec<discover::SourceSearchHit>>().await else {
-        return Vec::new();
-    };
-    hits.into_iter()
-        .filter_map(|h| discover::source_hit_to_result(h, &source_key, content_type))
-        .collect()
+    let content_type = source
+        .content_types
+        .split(',')
+        .map(str::trim)
+        .find(|ct| content::CONTENT_TYPES.contains(ct) || *ct == "one-shot")
+        .unwrap_or(content::MANGA);
+    let hits = http
+        .get(url)
+        .send()
+        .await?
+        .error_for_status()?
+        .json::<Vec<discover::SourceSearchHit>>()
+        .await?;
+    Ok(hits
+        .into_iter()
+        .filter_map(|hit| {
+            let mut result = discover::source_hit_to_result(hit, &source.source_key, content_type)?;
+            result.is_explicit |= source.default_explicit || result.content_type == content::HENTAI;
+            result.source_label = Some(source.name.clone());
+            (allow_explicit || !result.is_explicit).then_some(result)
+        })
+        .collect())
 }
 
 // ── GET /stream — same fan-out, NDJSON per-source progress (spec 021) ────
 
 #[derive(Serialize)]
 struct SourceInfo {
-    key: &'static str,
-    label: &'static str,
+    key: String,
+    label: String,
 }
 
 #[derive(Serialize)]
@@ -289,7 +386,7 @@ enum StreamEvent {
         sources: Vec<SourceInfo>,
     },
     Source {
-        key: &'static str,
+        key: String,
         status: LegStatus,
         count: usize,
         ms: u64,
@@ -305,13 +402,14 @@ async fn search_stream(
     claims: Claims,
     State(state): State<AppState>,
     Query(query): Query<SearchQuery>,
-) -> Response {
-    let legs = legs(&state, &query.q, claims.allow_explicit);
+) -> AppResult<Response> {
+    let legs = search_legs(&state, &query, claims.allow_explicit).await?;
+    let preferences = Preferences::load(&state.db, &claims.user_id).await?;
     let sources = legs
         .iter()
         .map(|l| SourceInfo {
-            key: l.key,
-            label: l.label,
+            key: l.key.clone(),
+            label: l.label.clone(),
         })
         .collect();
     let started = Instant::now();
@@ -355,13 +453,7 @@ async fn search_stream(
                 // Leg order, not completion order, so the settled list is
                 // identical to the one-shot endpoint's.
                 let raw = slots.iter().flatten().flatten().cloned().collect();
-                match enrich_and_check_library(
-                    &state.db,
-                    &claims.user_id,
-                    discover::merge_fan_out(raw, &query.q),
-                )
-                .await
-                {
+                match search_results(&state, &claims, &preferences, raw, &query.q).await {
                     Ok(r) => results = r,
                     Err(e) => tracing::warn!("discover stream: library check failed: {e:?}"),
                 }
@@ -377,41 +469,17 @@ async fn search_stream(
                 return;
             }
         }
-        // spec: 036/FR-001 — same fallback the one-shot endpoint applies, run once
-        // the fan-out has fully settled so `empty_content_types` sees final results.
-        let raw_final: Vec<DiscoverResult> = slots.iter().flatten().flatten().cloned().collect();
-        let mut merged_final = discover::merge_fan_out(raw_final, &query.q);
-        let fallback =
-            source_fallback_results(&state, &query.q, &merged_final, claims.allow_explicit).await;
-        if !fallback.is_empty() {
-            merged_final.extend(fallback);
-            match enrich_and_check_library(&state.db, &claims.user_id, merged_final).await {
-                Ok(r) => {
-                    results = r;
-                    let ms = started.elapsed().as_millis() as u64;
-                    send(StreamEvent::Source {
-                        key: "source_fallback",
-                        status: LegStatus::Found,
-                        count: results.len(),
-                        ms,
-                        results: results.clone(),
-                    });
-                }
-                Err(e) => tracing::warn!("discover stream: fallback enrich failed: {e:?}"),
-            }
-        }
-
         send(StreamEvent::Done { ok: any_succeeded });
     });
 
-    (
+    Ok((
         [
             (header::CONTENT_TYPE, "application/x-ndjson"),
             (header::HeaderName::from_static("x-accel-buffering"), "no"),
         ],
         Body::from_stream(rx),
     )
-        .into_response()
+        .into_response())
 }
 
 async fn search_mu(
@@ -519,6 +587,16 @@ fn mu_to_result(s: metadata::mangaupdates::MuSeries) -> DiscoverResult {
     DiscoverResult {
         mangaupdates_id: s.series_id.to_string(),
         title: s.title,
+        localized_titles: s
+            .associated_names
+            .into_iter()
+            .map(|title| ImportedTitle {
+                source: None,
+                title,
+                language: None,
+                is_original: false,
+            })
+            .collect(),
         description: s.description,
         cover_url: s.cover_url,
         status: s.status,
@@ -536,6 +614,7 @@ fn anilist_to_result(s: metadata::anilist::AniListSeries) -> DiscoverResult {
     DiscoverResult {
         mangaupdates_id: s.source_id,
         title: s.title,
+        localized_titles: s.localized_titles,
         description: s.description,
         cover_url: s.cover_url,
         status: s.status,
@@ -552,6 +631,7 @@ fn mangadex_to_result(s: metadata::mangadex::MangaDexSeries) -> DiscoverResult {
     DiscoverResult {
         mangaupdates_id: s.source_id,
         title: s.title,
+        localized_titles: s.localized_titles,
         description: s.description,
         cover_url: s.cover_url,
         status: s.status,
@@ -611,17 +691,8 @@ async fn enrich_and_check_library(
     mut items: Vec<DiscoverResult>,
 ) -> AppResult<Vec<DiscoverResult>> {
     for r in &mut items {
-        let (in_library, library_id) = discover::check_in_library(
-            pool,
-            user_id,
-            &r.source,
-            &r.mangaupdates_id,
-            &r.title,
-            &r.content_type,
-        )
-        .await?;
-        r.in_library = in_library;
-        r.library_id = library_id;
+        r.library_id = discover::check_in_library(pool, user_id, r).await?;
+        r.in_library = r.library_id.is_some();
         discover::enrich_cover(pool, r).await?;
     }
     Ok(items)
@@ -754,6 +825,8 @@ struct AddMangaBody {
     source: Option<String>,
     source_id: Option<String>,
     title: String,
+    #[serde(default)]
+    localized_titles: Vec<ImportedTitle>,
     description: Option<String>,
     cover_url: Option<String>,
     #[serde(default = "default_status")]
@@ -812,6 +885,18 @@ async fn add(
         }
     }
 
+    if existing.is_none() {
+        let candidate = DiscoverResult {
+            source: meta_source.clone().unwrap_or_default(),
+            mangaupdates_id: meta_source_id.clone().unwrap_or_default(),
+            title: body.title.clone(),
+            content_type: body.content_type.clone(),
+            localized_titles: body.localized_titles.clone(),
+            ..Default::default()
+        };
+        existing = discover::check_in_library(&state.db, &claims.user_id, &candidate).await?;
+    }
+
     let title_id = if let Some(id) = existing {
         titles::coalesce_update_title(
             &state.db,
@@ -860,6 +945,19 @@ async fn add(
     };
 
     titles::insert_user_title_if_absent(&state.db, &claims.user_id, &title_id).await?;
+
+    if let Some(source) = &meta_source {
+        let mut names_by_source = std::collections::BTreeMap::<String, Vec<_>>::new();
+        for name in body.localized_titles {
+            names_by_source
+                .entry(name.source.clone().unwrap_or_else(|| source.clone()))
+                .or_default()
+                .push(name);
+        }
+        for (source, names) in names_by_source {
+            localization::import(&state.db, &title_id, &source, names).await?;
+        }
+    }
 
     spawn_add_manga_background(
         &state,

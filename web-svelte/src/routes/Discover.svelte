@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onMount } from 'svelte'
   import { Search, ChevronRight, AlertCircle } from '@lucide/svelte'
   import Input from '../lib/components/ui/Input.svelte'
   import Button from '../lib/components/ui/Button.svelte'
@@ -11,6 +12,7 @@
   let _params: Record<string, string> = $props()
 
   const store = new DiscoverStore()
+  onMount(() => { void store.loadSources() })
 </script>
 
 <div class="flex flex-col h-full">
@@ -23,7 +25,7 @@
 
   <div class="flex-1 overflow-y-auto">
     <div class="p-4 space-y-4">
-      <div class="flex gap-2">
+      <div class="flex flex-wrap gap-2">
         <div class="relative flex-1">
           <Search class="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
           <Input
@@ -35,6 +37,17 @@
             autofocus
           />
         </div>
+        <select aria-label="Search source" value={store.searchSource}
+          onchange={(event) => {
+            store.searchSource = event.currentTarget.value
+            store.submit()
+          }} class="bg-card border border-border rounded-md px-2 text-sm">
+          <option value="all">All</option>
+          <option value="metadata">Metadata providers</option>
+          {#each store.installedSources as source (source.key)}
+            <option value={source.key}>{source.label}</option>
+          {/each}
+        </select>
         <Button onclick={() => store.submit()} disabled={store.isFetching}>
           {store.isFetching ? '…' : 'Search'}
         </Button>
@@ -56,7 +69,6 @@
         />
       {/if}
 
-      <!-- Results render only once the stream fully settles, incl. source-fallback (spec 036). -->
       {#if store.data}
         <div class="space-y-3">
           <ContentTypeFilter
