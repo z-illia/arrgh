@@ -14,6 +14,7 @@ plugins/*/bundles/
 plugins/*/dist/
 plugins/*/.env
 plugin-host/bundles/
+plugin-host/community-bundles/
 plugin-host/dist/
 
 # ── Viewer (Flutter) ─────────────────────────────────────────
@@ -66,3 +67,4 @@ api-live-tests
 live-tests
 # <<< private-overlay <<<
 .claude/projects/
+.env
