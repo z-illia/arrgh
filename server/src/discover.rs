@@ -835,20 +835,14 @@ pub async fn download_cover(
         let bytes = http
             .get(cdn_url)
             .header("User-Agent", "Mozilla/5.0")
+            .timeout(std::time::Duration::from_secs(15))
             .send()
             .await?
             .error_for_status()?
             .bytes()
             .await?;
 
-        let ext = cdn_url
-            .split('?')
-            .next()
-            .unwrap_or(cdn_url)
-            .rsplit('.')
-            .next()
-            .unwrap_or("jpg")
-            .to_lowercase();
+        let ext = crate::media::image_extension(cdn_url, &bytes);
         let dir = std::path::Path::new(download_dir).join("_covers");
         tokio::fs::create_dir_all(&dir).await?;
         let path = dir.join(format!("{title_id}.{ext}"));

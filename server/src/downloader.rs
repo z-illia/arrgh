@@ -371,16 +371,6 @@ async fn fetch_all_pages(
     Ok(out)
 }
 
-/// Extension mirrors .NET: last dot-segment of the URL path (query string
-/// stripped), lowercased, `"jpg"` if there's no dot at all.
-fn ext_from_url(url: &str) -> String {
-    let path = url.split('?').next().unwrap_or(url);
-    match path.rsplit_once('.') {
-        Some((_, ext)) if !ext.is_empty() => ext.to_lowercase(),
-        _ => "jpg".to_string(),
-    }
-}
-
 fn write_cbz(dest: &Path, pages: &[(Vec<u8>, String)]) -> anyhow::Result<()> {
     let file = std::fs::File::create(dest)?;
     let mut zip = zip::ZipWriter::new(file);
@@ -388,7 +378,7 @@ fn write_cbz(dest: &Path, pages: &[(Vec<u8>, String)]) -> anyhow::Result<()> {
         zip::write::FileOptions::default().compression_method(zip::CompressionMethod::Stored);
 
     for (i, (bytes, url)) in pages.iter().enumerate() {
-        let ext = ext_from_url(url);
+        let ext = crate::media::image_extension(url, bytes);
         zip.start_file(format!("{i:04}.{ext}"), options)?;
         zip.write_all(bytes)?;
     }
@@ -423,6 +413,23 @@ fn format_chapter_num(n: f64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn cbz_reader_opens_images_with_extensionless_cdn_paths() {
+        let dest = std::env::temp_dir().join(format!("arrgh-test-{}.cbz", uuid::Uuid::new_v4()));
+        let page = b"RIFF\x04\x00\x00\x00WEBP".to_vec();
+        write_cbz(
+            &dest,
+            &[(
+                page.clone(),
+                "https://storage.example.org/asset-id?width=480".into(),
+            )],
+        )
+        .unwrap();
+        let read = crate::media::get_chapter_page(dest.to_str().unwrap(), 0).await;
+        std::fs::remove_file(dest).unwrap();
+        assert_eq!(read, Some(page));
+    }
 
     #[test]
     fn format_chapter_num_whole() {

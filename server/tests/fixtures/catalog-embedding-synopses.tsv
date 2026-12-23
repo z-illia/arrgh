@@ -1,0 +1,12 @@
+# Split	Identity	Category	Left synopsis	Right synopsis
+calibration	same	Fullmetal Alchemist	Two brothers try to recover their bodies after a forbidden experiment to resurrect their mother.	Двоє братів шукають спосіб повернути свої тіла після невдалої спроби воскресити матір за допомогою забороненої алхімії.
+calibration	same	Death Note	A student discovers a notebook that can kill whoever is named in it. A detective tries to stop him.	名前を書かれた人が死ぬノートを拾った高校生を、謎の探偵が追い詰めていく。
+calibration	different	related fantasy premise	A boy follows his missing father into a contest for licensed hunters.	一人の少年が海賊王を目指し、仲間を集めて伝説の財宝を探す。
+calibration	different	related school sports premise	A volleyball player joins his school team to compete at the national championship.	高校生のサッカー選手たちが、世界一のストライカーになるために競い合う。
+heldout	same	Attack on Titan	Humanity shelters behind immense walls from man-eating giants. A boy joins the military after his home is destroyed.	Людство ховається за величезними стінами від титанів. Після знищення рідного міста хлопець вступає до війська.
+heldout	same	Omniscient Reader	The novel a reader followed for years becomes reality, and his knowledge of the ending gives him a chance to survive.	오랫동안 읽어 온 소설이 현실이 되자, 결말을 아는 독자는 그 지식으로 살아남으려 한다.
+heldout	same	The King's Avatar	A retired esports champion begins again in an online game's newest server and builds a team.	一名退役的电竞冠军在网游的新服务器从头开始，并组建了一支新队伍。
+heldout	different	related supernatural premise	A student finds a notebook that kills people whose names he writes in it.	Школяр бачить духів і повертає їм імена, записані в успадкованому від бабусі зошиті.
+validation	same	Vinland Saga	A young warrior pursues revenge against the mercenary who killed his father and dreams of reaching Vinland.	Юний воїн прагне помститися найманцеві за смерть батька і мріє дістатися землі Вінланд.
+validation	same	Frieren	After her companions defeat the demon king, an elf mage retraces their route and tries to understand the brief lives of humans.	魔王を倒した仲間たちを見送ったエルフの魔法使いが、かつての旅路をたどりながら人間の短い生涯を知ろうとする。
+validation	different	related military premise	A young man joins a military unit fighting giants after they destroy his hometown.	若者が軍に入り、壁の外から襲来する敵ではなく、戦争で家族を失った人々への手紙を書く。

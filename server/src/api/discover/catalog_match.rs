@@ -21,37 +21,11 @@ pub struct Evidence {
 }
 
 fn normalized(text: &str) -> String {
-    normalize_title(
-        &text
-            .nfkc()
-            .collect::<String>()
-            .replace('ё', "е")
-            .replace('Ё', "Е"),
-    )
+    normalize_title(&text.nfkc().collect::<String>())
 }
 
 pub fn query_key(text: &str) -> String {
     normalized(text)
-}
-
-fn native_key(text: &str) -> String {
-    let normalized = normalized(text);
-    if !normalized.chars().any(|ch| ('가'..='힣').contains(&ch)) {
-        return normalized;
-    }
-    let base = text
-        .trim()
-        .rsplit_once(" (")
-        .filter(|(_, suffix)| suffix.ends_with(')'))
-        .map_or(text, |(base, _)| base);
-    normalized_text_without_spaces(base)
-}
-
-fn normalized_text_without_spaces(text: &str) -> String {
-    normalized(text)
-        .chars()
-        .filter(|ch| !ch.is_whitespace())
-        .collect()
 }
 
 fn words(text: &str) -> HashSet<&str> {
@@ -93,217 +67,11 @@ fn lexical(left: &str, right: &str) -> f32 {
     token_score.max(2.0 * a.intersection(&b).count() as f32 / (a.len() + b.len()) as f32)
 }
 
-// Shared concepts in translated catalog terms. Whole tokens or explicit stems
-// are used so this also works with inflected titles. This is a supporting
-// signal and deliberately abstains on terms outside its vocabulary.
-const CONCEPTS: &[&[&str]] = &[
-    &["king", "kingdom", "корол*", "цар*", "왕", "王", "rey"],
-    &[
-        "family",
-        "household",
-        "families",
-        "семь*",
-        "семей*",
-        "родин*",
-        "가족*",
-        "家族",
-        "familia",
-    ],
-    &[
-        "killed",
-        "death",
-        "died",
-        "смерт*",
-        "погиб*",
-        "уби*",
-        "загин*",
-        "죽음",
-        "死亡",
-        "muerte",
-    ],
-    &[
-        "past",
-        "teenage",
-        "прошл*",
-        "минул*",
-        "과거",
-        "过去",
-        "pasado",
-    ],
-    &[
-        "betray*",
-        "traitor*",
-        "предател*",
-        "предательств*",
-        "зрад*",
-        "배신*",
-        "背叛",
-        "traici*",
-    ],
-    &[
-        "awake*",
-        "waking",
-        "wake",
-        "очнув*",
-        "проснув*",
-        "прокин*",
-        "깨어*",
-        "醒来",
-    ],
-    &[
-        "return*",
-        "regress*",
-        "reincarnat*",
-        "возвращ*",
-        "вернув*",
-        "перерож*",
-        "поверн*",
-        "회귀*",
-        "귀환*",
-        "重生",
-        "帰還",
-        "retorn*",
-        "regres*",
-    ],
-    &[
-        "mercenar*",
-        "наемни*",
-        "найман*",
-        "용병*",
-        "傭兵",
-        "佣兵",
-        "mercenari*",
-    ],
-    &[
-        "plan*",
-        "machination*",
-        "план*",
-        "замыс*",
-        "задум*",
-        "계획*",
-        "计划",
-        "計画",
-        "conspir*",
-        "maquina*",
-    ],
-    &["hero*", "геро*", "герой*", "영웅*", "英雄"],
-    &[
-        "level*",
-        "уровн*",
-        "рівн*",
-        "레벨*",
-        "等级",
-        "rango",
-        "niveau",
-    ],
-    &["novel*", "роман*", "소설*", "小說", "novela"],
-    &[
-        "extra",
-        "minor",
-        "незначительн*",
-        "зайв*",
-        "엑스트라*",
-        "secundari*",
-    ],
-    &["character*", "персонаж*", "등장인물", "角色", "personaj*"],
-    &[
-        "job",
-        "career",
-        "работ*",
-        "робот*",
-        "직장*",
-        "이직*",
-        "trabaj*",
-    ],
-    &[
-        "log",
-        "diary",
-        "journal",
-        "журнал*",
-        "дневник*",
-        "щоденник*",
-        "로그*",
-        "diario",
-    ],
-    &["change", "resign*", "смен*", "звільнен*", "cambio", "이직*"],
-    &["villain*", "злоде*", "лиході*", "악당*", "反派", "villan*"],
-    &["magic*", "магич*", "магия", "магі*", "마법*", "魔法"],
-    &[
-        "dungeon*",
-        "подземел*",
-        "підземел*",
-        "던전*",
-        "迷宮",
-        "mazmorr*",
-    ],
-    &["tower*", "башн*", "веж*", "탑", "塔", "torre"],
-    &["sword*", "меч*", "검", "剣", "espada*"],
-    &["queen*", "королев*", "королевa", "왕비*", "女王", "reina"],
-    &["school*", "школ*", "학교*", "学校", "escuela"],
-    &[
-        "revenge",
-        "vengeance",
-        "месть",
-        "помста",
-        "복수*",
-        "复仇",
-        "venganza",
-    ],
-    &[
-        "territor*",
-        "estate",
-        "территор*",
-        "територ*",
-        "владени*",
-        "영지*",
-    ],
-    &[
-        "empire",
-        "imperial",
-        "импер*",
-        "імпер*",
-        "제국*",
-        "帝国",
-        "imperio",
-    ],
-    &[
-        "battle*",
-        "fight*",
-        "битв*",
-        "сраж*",
-        "битв*",
-        "전투*",
-        "战争",
-        "batalla*",
-    ],
-];
-
-fn concepts(text: &str) -> BTreeSet<usize> {
-    let tokens = words(text);
-    CONCEPTS
-        .iter()
-        .enumerate()
-        .filter(|(_, variants)| {
-            variants.iter().any(|variant| {
-                if let Some(stem) = variant.strip_suffix('*') {
-                    tokens.iter().any(|token| token.starts_with(stem))
-                } else {
-                    tokens.contains(variant)
-                }
-            })
-        })
-        .map(|(index, _)| index)
-        .collect()
-}
-
-fn semantic(left: &str, right: &str, minimum: usize, ratio: f32) -> bool {
-    let (a, b) = (concepts(left), concepts(right));
-    let common = a.intersection(&b).count();
-    common >= minimum && common as f32 / a.union(&b).count() as f32 >= ratio
-}
-
 fn normalized_names(work: &DiscoverResult) -> Vec<String> {
-    work.names()
+    work.original_title
+        .as_deref()
+        .into_iter()
+        .chain(work.names())
         .map(normalized)
         .filter(|name| !name.is_empty())
         .take(30)
@@ -342,11 +110,36 @@ fn summaries(work: &DiscoverResult) -> Vec<String> {
         .collect()
 }
 
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct EmbeddingEvidence {
+    pub title: Option<f32>,
+    pub synopsis: Option<f32>,
+}
+
+pub(super) const TITLE_SIMILARITY: f32 = 0.82;
+pub(super) const SYNOPSIS_SIMILARITY: f32 = 0.88;
+
 pub fn compare(
     target: &DiscoverResult,
     hit: &DiscoverResult,
     mixed_catalog: bool,
     cover_distance: Option<Distance>,
+) -> Evidence {
+    compare_with_embeddings(
+        target,
+        hit,
+        mixed_catalog,
+        cover_distance,
+        EmbeddingEvidence::default(),
+    )
+}
+
+pub(super) fn compare_with_embeddings(
+    target: &DiscoverResult,
+    hit: &DiscoverResult,
+    mixed_catalog: bool,
+    cover_distance: Option<Distance>,
+    embeddings: EmbeddingEvidence,
 ) -> Evidence {
     let explicit = hit.is_explicit
         && !(mixed_catalog
@@ -405,46 +198,56 @@ pub fn compare(
 
     let (left, right) = (normalized_names(target), normalized_names(hit));
     let original = target
-        .localized_titles
-        .iter()
-        .filter(|name| name.is_original)
-        .any(|name| {
-            let key = native_key(&name.title);
-            key.chars().count() >= 2 && hit.names().any(|other| native_key(other) == key)
-        });
+        .original_title
+        .as_deref()
+        .into_iter()
+        .chain(
+            target
+                .localized_titles
+                .iter()
+                .filter(|name| name.is_original)
+                .map(|name| name.title.as_str()),
+        )
+        .map(normalized)
+        .any(|key| key.chars().count() >= 2 && right.contains(&key));
     let exact = left.iter().any(|name| right.contains(name));
     let fuzzy = !exact
         && left
             .iter()
             .any(|a| right.iter().any(|b| lexical(a, b) >= 0.83));
-    let translated = !exact
-        && left
-            .iter()
-            .any(|a| right.iter().any(|b| semantic(a, b, 2, 0.6)));
+    let translated = !original
+        && !exact
+        && !fuzzy
+        && embeddings
+            .title
+            .is_some_and(|score| score >= TITLE_SIMILARITY);
     let credit = !credits(target).is_disjoint(&credits(hit));
     let year = target.year.is_some() && target.year == hit.year;
-    let similarity = summaries(target).iter().any(|a| {
-        summaries(hit).iter().any(|b| {
+    let left_summaries = summaries(target);
+    let right_summaries = summaries(hit);
+    let lexical_synopsis = left_summaries.iter().any(|a| {
+        right_summaries.iter().any(|b| {
             let (a_words, b_words) = (words(a), words(b));
-            (a_words.intersection(&b_words).count() >= 8 && overlap(&a_words, &b_words) >= 0.45)
-                || semantic(a, b, 5, 0.61)
+            a_words.intersection(&b_words).count() >= 8 && overlap(&a_words, &b_words) >= 0.45
         })
     });
-    let cover = cover_distance.is_some_and(|d| d.full <= 12 || (d.full <= 28 && d.artwork <= 10));
+    let embedded_synopsis = !lexical_synopsis
+        && embeddings
+            .synopsis
+            .is_some_and(|score| score >= SYNOPSIS_SIMILARITY);
+    let close_cover = cover_distance.is_some_and(|d| d.full <= 12);
+    let cover = close_cover || cover_distance.is_some_and(|d| d.full <= 28 && d.artwork <= 10);
     let mut reasons = vec!["compatible edition type"];
     let mut score: u8 = 8;
     for (present, weight, reason) in [
         (original, 60, "original title"),
         (!original && exact, 50, "shared title or alias"),
         (!original && fuzzy, 39, "text similarity"),
-        (
-            !original && !fuzzy && translated,
-            24,
-            "translated title concepts",
-        ),
+        (translated, 24, "multilingual title similarity"),
         (credit, 30, "shared credited creator"),
         (year, 17, "publication year"),
-        (similarity, 22, "synopsis overlap"),
+        (lexical_synopsis, 22, "synopsis overlap"),
+        (embedded_synopsis, 22, "multilingual synopsis similarity"),
         (cover, 42, "visually matching cover"),
     ] {
         if present {
@@ -455,8 +258,16 @@ pub fn compare(
     let title = original || exact || fuzzy || translated;
     // Artwork can be reused for a remake or edition. No single weak signal
     // (translated wording, cover, synopsis, or publication year) is sufficient.
-    let independent =
-        credit || cover || (similarity && (!translated || year)) || (original && year);
+    let independent = if translated {
+        // Semantic evidence measures relatedness. Franchise titles and
+        // synopses can both be similar, so require identity evidence outside
+        // the text before a translated title can contribute to confirmation.
+        close_cover
+            || (cover && (credit || year || lexical_synopsis || embedded_synopsis))
+            || (credit && year && (lexical_synopsis || embedded_synopsis))
+    } else {
+        credit || cover || (lexical_synopsis || embedded_synopsis) || (original && year)
+    };
     let decision = if score >= 74 && ((title && independent) || (cover && credit && year)) {
         Decision::Confirmed
     } else if score >= 28 {
@@ -487,19 +298,48 @@ mod tests {
     }
 
     #[test]
-    fn translated_name_requires_independent_evidence() {
-        let target = work("anilist", "The Regressed Mercenary Has a Plan");
-        let hit = work("comx", "План вернувшегося наёмника");
-        let text = compare(&target, &hit, false, None);
-        assert_eq!(text.decision, Decision::Ambiguous);
-        assert!(text.reasons.contains(&"translated title concepts"));
+    fn embeddings_require_independent_identity_evidence() {
+        let mut target = work("anilist", "Land of the Lustrous");
+        let mut hit = work("comx", "宝石の国");
+        let scores = EmbeddingEvidence {
+            title: Some(0.99),
+            synopsis: None,
+        };
         let artwork = Distance {
             full: 23,
             artwork: 8,
         };
         assert_eq!(
-            compare(&target, &hit, false, Some(artwork)).decision,
+            compare(&target, &hit, false, None).decision,
+            Decision::Rejected
+        );
+        assert_eq!(
+            compare_with_embeddings(&target, &hit, false, None, scores).decision,
+            Decision::Ambiguous
+        );
+        assert_eq!(
+            compare_with_embeddings(&target, &hit, false, Some(artwork), scores).decision,
+            Decision::Ambiguous
+        );
+        let nearly_identical_cover = Distance {
+            full: 5,
+            artwork: 3,
+        };
+        assert_eq!(
+            compare_with_embeddings(&target, &hit, false, Some(nearly_identical_cover), scores)
+                .decision,
             Decision::Confirmed
+        );
+        target.year = Some(2012);
+        hit.year = target.year;
+        assert_eq!(
+            compare_with_embeddings(&target, &hit, false, Some(artwork), scores).decision,
+            Decision::Confirmed
+        );
+        hit.year = Some(2017);
+        assert_eq!(
+            compare_with_embeddings(&target, &hit, false, Some(artwork), scores).decision,
+            Decision::Rejected
         );
     }
 

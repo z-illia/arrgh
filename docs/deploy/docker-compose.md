@@ -37,6 +37,15 @@ Open `http://<your-server-ip>:8282`. The setup wizard runs on first launch.
 | `PLUGIN_URLS` | `http://plugin-host:4000` | Plugin host base URL — bundled sources are registered against it on first boot, and plugin install/update/revert go through it |
 | `PLUGIN_INDEX_URL` | GitHub `main`'s `plugin-index/index.json` | Plugin catalog for Browse and plugin updates. If it can't be fetched, the copy in the image is used. Point it at a `file://` path to stay offline |
 | `LOG_LEVEL` | `info` | Console + in-app log verbosity (`debug`/`info`/`warn`/`error`) |
+| `CatalogEmbeddings` | `false` | Set to `true` to use local multilingual embeddings during Discover catalog enrichment |
+
+Set `CatalogEmbeddings=true` in the Compose `.env` file to enable local CPU
+inference. The first catalog match that needs semantic evidence downloads
+approximately 130 MiB of pinned multilingual E5 model and tokenizer files from
+Hugging Face into `/data/models` with the default database path. A custom
+`DatabasePath` places model files in a `models` directory beside the database.
+The SQLite cache reuses embeddings across identical inputs and process restarts.
+If the model is unavailable, matching continues with deterministic evidence.
 
 ### `plugin-host`
 

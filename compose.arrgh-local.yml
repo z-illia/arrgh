@@ -11,5 +11,6 @@ services:
     volumes: !override
       - arrgh_data:/data
   plugin-host:
+    image: arrgh-local/plugin-host:ukrainian
     environment:
       LANGUAGES: "en,ru,uk"

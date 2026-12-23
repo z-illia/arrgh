@@ -32,6 +32,7 @@ use crate::titles;
 
 pub(crate) mod catalog;
 mod catalog_cover;
+mod catalog_embeddings;
 mod catalog_match;
 
 pub fn routes() -> Router<AppState> {

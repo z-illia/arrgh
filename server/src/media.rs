@@ -113,6 +113,28 @@ pub fn is_image(name: &str) -> bool {
         .any(|ext| lower.ends_with(ext))
 }
 
+/// Use the path's filename, then detect the format for extensionless CDN URLs.
+pub(crate) fn image_extension(url: &str, bytes: &[u8]) -> String {
+    if let Ok(url) = reqwest::Url::parse(url) {
+        if let Some(filename) = url
+            .path()
+            .rsplit('/')
+            .next()
+            .filter(|name| is_image(name))
+        {
+            if let Some((_, extension)) = filename.rsplit_once('.') {
+                return extension.to_ascii_lowercase();
+            }
+        }
+    }
+    match detect_content_type(bytes) {
+        Some("image/png") => "png".into(),
+        Some("image/webp") => "webp".into(),
+        Some("image/avif") => "avif".into(),
+        _ => "jpg".into(),
+    }
+}
+
 /// Minimal scheme+host parse (no `url` crate — a few lines cover .NET's
 /// `Uri.TryCreate(..., UriKind.Absolute, ...)` usage here).
 pub fn root_domain_referer(url: &str) -> String {

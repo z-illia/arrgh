@@ -1,0 +1,35 @@
+# Split	Identity	Category	Left title	Right title
+calibration	same	ComX/AniList	The Regressed Mercenary Has a Plan	План вернувшегося наёмника
+calibration	same	ComX/AniList	Dandadan	Дандадан
+calibration	same	ComX/AniList	全球异能：开局觉醒紫霄神雷	Пробуждение лиловой молнии
+calibration	same	ComX/AniList	이직로그	Журнал смены работы
+calibration	same	ComX/AniList	I Want to End This Love Game	Я хочу закончить эту игру любви
+calibration	different	ComX/AniList unrelated	Dandadan	Дайзюкан
+calibration	different	ComX/AniList spin-off	ブルーロック	Блю Лок: Путь Наги
+calibration	different	ComX/AniList edition	Blue Lock	Синяя Тюрьма: Блю Лок (фанатская цветная версия)
+calibration	different	spin-off	Chainsaw Man	Chainsaw Man: Buddy Stories
+calibration	different	unrelated	The King's Avatar	The King's Beast
+heldout	same	ComX/AniList	The Novel's Extra	Незначительный персонаж собственной истории
+heldout	same	ComX/AniList	만렙 영웅님 께서 귀환 하신다!	Возвращение героя максимального уровня
+heldout	same	ComX/AniList	死灵法师！我即是天灾	Некромант — «я катастрофа»
+heldout	same	ComX/AniList	ギャル嫁の秘密	Тайна гяру-невесты
+heldout	same	Ukrainian publication	Fullmetal Alchemist	Сталевий алхімік
+heldout	same	Ukrainian publication	Attack on Titan	Атака титанів
+heldout	same	Japanese/English	夏目友人帳	Natsume's Book of Friends
+heldout	same	ComX/AniList	One Piece	Ван Пис
+heldout	different	ComX/AniList spin-off	One Piece	Ван Пис Академия
+heldout	different	ComX/AniList edition	One Piece	Ван Пис (цветная версия)
+heldout	different	ComX/AniList unrelated	I Am The Fated Villain	Моя судьба — быть любимым злодейками
+heldout	different	sequel	Naruto	Boruto: Naruto Next Generations
+heldout	different	sequel	Tokyo Ghoul	Tokyo Ghoul:re
+heldout	different	unrelated	Your Lie in April	Your Name
+validation	same	ComX/AniList	Lucky Me: I Secretly Cultivated for 1,000 Years	Высшая удача, спокойно культивируемая в течение тысяч лет
+validation	same	ComX/AniList	The Devil Butler	Как демон-император стал дворецким
+validation	same	ComX/AniList	Overgeared	Во всеоружии (перезапуск)
+validation	same	ComX/AniList	Kagurabachi	Кагурабати
+validation	same	Japanese/English	葬送のフリーレン	Frieren: Beyond Journey's End
+validation	same	Ukrainian publication	Vinland Saga	Сага про Вінланд
+validation	different	sequel	Dragon Ball	Dragon Ball Super
+validation	different	unrelated	Berserk	Berserk of Gluttony
+validation	different	adaptation	Slam Dunk	The First Slam Dunk
+validation	different	spin-off	SPY×FAMILY	Spy × Family: Family Portrait

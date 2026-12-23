@@ -10,6 +10,7 @@ services:
       # JWT_SECRET: your-secret-here   # optional — auto-generated if omitted (tokens reset on restart)
       PLUGIN_URLS: "http://plugin-host:4000"
       # LOG_LEVEL: warn   # debug|info|warn|error — default info
+      CatalogEmbeddings: "${CatalogEmbeddings:-false}"   # optional local multilingual matching
     volumes:
       - arrgh_data:/data
     depends_on:

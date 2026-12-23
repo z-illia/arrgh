@@ -1,8 +1,12 @@
-use super::*;
+use super::{
+    catalog_embeddings::{self, Embeddings, Texts},
+    *,
+};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 pub struct CatalogJobs {
+    embeddings: Embeddings,
     active: Arc<std::sync::Mutex<HashSet<(String, String)>>>,
     slots: Arc<tokio::sync::Semaphore>,
     providers: std::sync::Mutex<HashMap<String, Arc<tokio::sync::Mutex<ProviderState>>>>,
@@ -27,6 +31,7 @@ impl Drop for Job {
 impl CatalogJobs {
     pub fn new() -> Self {
         Self {
+            embeddings: Embeddings::default(),
             active: Arc::default(),
             slots: Arc::new(tokio::sync::Semaphore::new(12)),
             providers: Default::default(),
@@ -167,12 +172,16 @@ pub(super) async fn detail(
     Query(identity): Query<Identity>,
 ) -> AppResult<Json<CatalogDetail>> {
     let config = source_config(&state.db).await?;
-    let fingerprint = serde_json::to_string(&(5, claims.allow_explicit, &config))
+    let model = state
+        .config
+        .catalog_embeddings
+        .then(catalog_embeddings::model_key);
+    let fingerprint = serde_json::to_string(&(6, claims.allow_explicit, &config, &model))
         .map_err(|error| AppError::Internal(error.into()))?;
     let full_fingerprint = if claims.allow_explicit {
         fingerprint.clone()
     } else {
-        serde_json::to_string(&(5, true, &config))
+        serde_json::to_string(&(6, true, &config, &model))
             .map_err(|error| AppError::Internal(error.into()))?
     };
     let row: Item = sqlx::query_as(
@@ -962,6 +971,15 @@ async fn search_provider(
     Ok(results)
 }
 
+fn clear_candidate(ranked: &[(DiscoverResult, catalog_match::Evidence, bool)]) -> bool {
+    ranked.first().is_some_and(|(_, best, _)| {
+        best.decision == catalog_match::Decision::Confirmed
+            && ranked
+                .get(1)
+                .is_none_or(|(_, second, _)| best.score.saturating_sub(second.score) >= 12)
+    })
+}
+
 async fn choose_candidate(
     state: &AppState,
     item: &DiscoverResult,
@@ -982,15 +1000,52 @@ async fn choose_candidate(
         })
         .collect();
     ranked.sort_by_key(|(_, evidence, _)| std::cmp::Reverse(evidence.score));
+    let use_embeddings = state.config.catalog_embeddings && !clear_candidate(&ranked);
+    let target_texts = use_embeddings.then(|| Texts::for_work(target));
+    let mut incomplete = false;
+    let mut initial_vectors = catalog_embeddings::Vectors::new();
+    if let Some(target_texts) = &target_texts {
+        let candidates: Vec<_> = ranked
+            .iter()
+            .enumerate()
+            .filter(|(_, (_, evidence, _))| {
+                evidence.score > 0 && evidence.decision != catalog_match::Decision::Confirmed
+            })
+            .map(|(index, (hit, _, _))| (index, Texts::for_work(hit)))
+            .collect();
+        if !candidates.is_empty() {
+            let inputs = target_texts
+                .inputs()
+                .chain(candidates.iter().flat_map(|(_, texts)| texts.inputs()));
+            match state.catalog_jobs.embeddings.vectors(state, inputs).await {
+                Ok(vectors) => {
+                    for (index, texts) in candidates {
+                        let (hit, evidence, _) = &mut ranked[index];
+                        *evidence = catalog_match::compare_with_embeddings(
+                            target,
+                            hit,
+                            mixed_catalog,
+                            None,
+                            target_texts.compare(&texts, &vectors),
+                        );
+                    }
+                    initial_vectors = vectors;
+                    ranked.sort_by_key(|(_, evidence, _)| std::cmp::Reverse(evidence.score));
+                }
+                Err(()) => incomplete = true,
+            }
+        }
+    }
     // Do not query every suggested result. A short list needs at least some
     // preliminary evidence before downloading images or calling detail APIs.
-    let mut incomplete = false;
     {
         let mut tasks: FuturesUnordered<BoxFuture<'_, bool>> = FuturesUnordered::new();
         for (hit, evidence, detailed) in ranked.iter_mut().take(2) {
             if evidence.score < 28 || evidence.decision == catalog_match::Decision::Confirmed {
                 continue;
             }
+            let target_texts = target_texts.as_ref();
+            let initial_vectors = &initial_vectors;
             tasks.push(
                 async move {
                     let initial_cover = catalog_cover::distance(
@@ -1000,6 +1055,19 @@ async fn choose_candidate(
                     )
                     .await;
                     *evidence = catalog_match::compare(target, hit, mixed_catalog, initial_cover);
+                    if let Some(texts) = target_texts {
+                        if evidence.score > 0
+                            && evidence.decision != catalog_match::Decision::Confirmed
+                        {
+                            *evidence = catalog_match::compare_with_embeddings(
+                                target,
+                                hit,
+                                mixed_catalog,
+                                initial_cover,
+                                texts.compare(&Texts::for_work(hit), initial_vectors),
+                            );
+                        }
+                    }
                     if evidence.decision == catalog_match::Decision::Confirmed {
                         return false;
                     }
@@ -1024,6 +1092,27 @@ async fn choose_candidate(
                                 initial_cover
                             };
                             *evidence = catalog_match::compare(target, hit, mixed_catalog, cover);
+                            if let Some(texts) = target_texts {
+                                if evidence.score > 0
+                                    && evidence.decision != catalog_match::Decision::Confirmed
+                                {
+                                    let candidate = Texts::for_work(hit);
+                                    let inputs = texts.inputs().chain(candidate.inputs());
+                                    match state.catalog_jobs.embeddings.vectors(state, inputs).await
+                                    {
+                                        Ok(vectors) => {
+                                            *evidence = catalog_match::compare_with_embeddings(
+                                                target,
+                                                hit,
+                                                mixed_catalog,
+                                                cover,
+                                                texts.compare(&candidate, &vectors),
+                                            );
+                                        }
+                                        Err(()) => return true,
+                                    }
+                                }
+                            }
                             false
                         }
                         Err(_) => true,
@@ -1037,12 +1126,7 @@ async fn choose_candidate(
         }
     }
     ranked.sort_by_key(|(_, evidence, _)| std::cmp::Reverse(evidence.score));
-    let clear_winner = ranked.first().is_some_and(|(_, best, _)| {
-        best.decision == catalog_match::Decision::Confirmed
-            && ranked
-                .get(1)
-                .is_none_or(|(_, second, _)| best.score.saturating_sub(second.score) >= 12)
-    });
+    let clear_winner = clear_candidate(&ranked);
     for (index, (hit, evidence, _)) in ranked.iter().enumerate() {
         let decision = if index == 0 && clear_winner {
             catalog_match::Decision::Confirmed

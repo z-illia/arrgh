@@ -13,6 +13,8 @@ pub struct Config {
     pub bind: SocketAddr,
     /// SQLite file path (`DatabasePath`). Unused until S2 (#124).
     pub database_path: String,
+    /// Enable local CPU inference in background catalog enrichment.
+    pub catalog_embeddings: bool,
     /// Node plugin host base URL (`PluginHostUrl`).
     pub plugin_host_url: String,
     /// Live plugin catalog (`PluginIndexUrl`) — `file://` or `http(s)://`;
@@ -76,6 +78,8 @@ impl Config {
         Ok(Self {
             bind,
             database_path: env_or("DatabasePath", "arrgh.db"),
+            catalog_embeddings: env_opt("CatalogEmbeddings")
+                .is_some_and(|v| v.eq_ignore_ascii_case("true")),
             plugin_host_url: env_or("PluginHostUrl", "http://localhost:4000"),
             plugin_index_url: env_or("PluginIndexUrl", DEFAULT_PLUGIN_INDEX_URL),
             plugin_index_fallback_url: env_or(
