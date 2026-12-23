@@ -175,6 +175,59 @@ async fn patch_source_toggles_enabled() {
     assert_eq!(body[0]["enabled"], false);
 }
 
+#[tokio::test]
+async fn reenable_source_invalidates_its_negative_search_and_match_caches() {
+    let state = common::build_state().await;
+    let admin = common::seed_user(&state, "admin", "admin", true).await;
+    let id = common::seed_source(&state, "Test", "http://test.com", "manga", None).await;
+    let title = common::seed_title(&state, "Example", false).await;
+    sqlx::query("UPDATE external_sources SET source_key = 'test', enabled = 0 WHERE id = ?")
+        .bind(&id)
+        .execute(&state.db)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO source_match_cache VALUES (?, 'test', 'Example', unixepoch()+100), (?, 'other', 'Example', unixepoch()+100)")
+        .bind(&title).bind(&title).execute(&state.db).await.unwrap();
+    sqlx::query(
+        "INSERT INTO metadata_search_cache VALUES
+         ('source:test', 'miss', '[]', unixepoch()+100),
+         ('catalog:source:test', 'miss', '[]', unixepoch()+100),
+         ('source:test', 'hit', '[{}]', unixepoch()+100),
+         ('source:other', 'miss', '[]', unixepoch()+100)",
+    )
+    .execute(&state.db)
+    .await
+    .unwrap();
+    let pool = state.db.clone();
+    let app = arrgh_server::api::router(state);
+    let (status, _) = send(
+        &app,
+        "PATCH",
+        &format!("/api/sources/{id}"),
+        Some(&common::token_for(&admin)),
+        Some(json!({ "enabled": true })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let remaining: Vec<String> = sqlx::query_scalar("SELECT source FROM source_match_cache")
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+    assert_eq!(remaining, ["other"]);
+    let remaining: Vec<(String, String)> =
+        sqlx::query_as("SELECT source, query FROM metadata_search_cache ORDER BY source, query")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        remaining,
+        [
+            ("source:other".into(), "miss".into()),
+            ("source:test".into(), "hit".into())
+        ]
+    );
+}
+
 // spec: 007/FR-008
 #[tokio::test]
 async fn patch_source_not_found_nonexistent_id() {

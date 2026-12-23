@@ -61,8 +61,12 @@ export class ReaderStore {
     $effect(() => {
       const id = this.#chapterId
       if (!id) return
-      api.getChapter(id).then((c) => (this.chapter = c)).catch(() => {})
-      api.getProgress(id).then((p) => (this.#readProgress = p)).catch(() => {})
+      api.getChapter(id).then((chapter) => {
+        if (id === this.#chapterId) this.chapter = chapter
+      }).catch(() => {})
+      api.getProgress(id).then((progress) => {
+        if (id === this.#chapterId) this.#readProgress = progress
+      }).catch(() => {})
       api.getSettings().then((s) => (this.#settings = s)).catch(() => {})
     })
 
@@ -71,7 +75,7 @@ export class ReaderStore {
     // chapter" regardless of how we got here (footer Prev/Next, a direct link,
     // back/forward), not just the footer buttons that originally surfaced this
     // (GH #175). Triggers the download once per chapter, then re-fetches on a
-    // timer until it's ready; re-assigning `this.chapter` re-runs this effect,
+    // timer until it's ready or the download fails. Re-assigning `this.chapter` re-runs this effect,
     // which is what advances the poll without a separate loop.
     $effect(() => {
       const id = this.#chapterId
@@ -103,26 +107,33 @@ export class ReaderStore {
 
       this.chapterDownloading = true
       this.chapterUnavailable = false
-      if (this.#downloadAttempts === 0) {
-        api.downloadChapter(id).catch(() => {})
-      }
-
       let cancelled = false
-      const timer = setTimeout(() => {
-        if (cancelled) return
+      const unavailable = () => {
+        if (cancelled || id !== this.#chapterId) return
+        clearTimeout(timer)
+        this.chapterDownloading = false
+        this.chapterUnavailable = true
+      }
+      const timer = setTimeout(async () => {
         this.#downloadAttempts++
-        api
-          .getChapter(id)
-          .then((c) => {
+        try {
+          const chapter = await api.getChapter(id)
+          if (cancelled || id !== this.#chapterId) return
+          if (!chapter.downloaded) {
+            const queue = await api.getTitleQueue(chapter.title_id).catch(() => [])
             if (cancelled || id !== this.#chapterId) return
-            this.chapter = c
-          })
-          .catch(() => {
-            if (cancelled) return
-            this.chapterDownloading = false
-            this.chapterUnavailable = true
-          })
+            const status = queue.find(item => item.chapter_id === id)?.status
+            if (status === 'error' || status === 'cancelled') {
+              unavailable()
+              return
+            }
+          }
+          this.chapter = chapter
+        } catch {
+          unavailable()
+        }
       }, 2000)
+      if (this.#downloadAttempts === 0) api.downloadChapter(id).catch(unavailable)
       return () => {
         cancelled = true
         clearTimeout(timer)
@@ -167,6 +178,13 @@ export class ReaderStore {
   }
 
   load(chapterId: string) {
+    if (chapterId === this.#chapterId) return
+    this.page = 0
+    this.lastPage = null
+    this.chapter = undefined
+    this.#readProgress = null
+    this.chapterDownloading = false
+    this.chapterUnavailable = false
     this.#chapterId = chapterId
   }
 

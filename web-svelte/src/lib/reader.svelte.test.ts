@@ -10,6 +10,7 @@ vi.mock('./api', () => ({
     listChapters: vi.fn(),
     updateProgress: vi.fn(),
     downloadChapter: vi.fn(),
+    getTitleQueue: vi.fn(),
   },
 }))
 
@@ -33,6 +34,7 @@ beforeEach(() => {
   vi.mocked(api.getTitle).mockResolvedValue({ id: 'title1' } as never)
   vi.mocked(api.listChapters).mockResolvedValue([])
   vi.mocked(api.downloadChapter).mockResolvedValue(undefined as never)
+  vi.mocked(api.getTitleQueue).mockResolvedValue([])
   vi.mocked(api.updateProgress).mockResolvedValue(undefined as never)
 })
 
@@ -79,6 +81,32 @@ describe('ReaderStore — triggers a download instead of leaving a blank chapter
     expect(store.chapterDownloading).toBe(false)
     expect(store.chapterUnavailable).toBe(false)
     expect(store.chapter?.downloaded).toBe(true)
+    cleanup()
+  })
+
+  it('stops polling after the chapter download fails', async () => {
+    vi.useFakeTimers()
+    vi.mocked(api.getChapter).mockResolvedValue(chapter({ downloaded: false }))
+    vi.mocked(api.getTitleQueue).mockResolvedValue([
+      { chapter_id: 'ch1', status: 'error' } as never,
+    ])
+    const { store, cleanup } = createStore()
+    store.load('ch1')
+
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(store.chapterDownloading).toBe(false)
+    expect(store.chapterUnavailable).toBe(true)
+    await vi.advanceTimersByTimeAsync(4000)
+    expect(api.getChapter).toHaveBeenCalledTimes(2)
+    cleanup()
+  })
+
+  it('resets the estimated page count when changing chapters', () => {
+    const { store, cleanup } = createStore()
+    store.load('ch1')
+    store.setLastPage(19)
+    store.load('ch2')
+    expect(store.total).toBeNull()
     cleanup()
   })
 

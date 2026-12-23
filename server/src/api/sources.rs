@@ -122,20 +122,38 @@ async fn patch_source(
     Json(body): Json<PatchSourceBody>,
 ) -> AppResult<StatusCode> {
     claims.require_admin()?;
-    sources::find_by_id(&state.db, &id)
-        .await?
-        .ok_or(AppError::NotFound)?;
-
     let content = encode_languages(body.content_languages)?;
     let metadata = encode_languages(body.metadata_languages)?;
-    sqlx::query(
+    let invalidate = body.enabled == Some(true) || content.is_some() || metadata.is_some();
+    let mut tx = state.db.begin().await?;
+    let updated: Option<(Option<String>,)> = sqlx::query_as(
         "UPDATE external_sources SET enabled = COALESCE(?, enabled), priority = COALESCE(?, priority),
            content_languages = CASE WHEN ? THEN ? ELSE content_languages END,
-           metadata_languages = CASE WHEN ? THEN ? ELSE metadata_languages END WHERE id = ?"
-    ).bind(body.enabled).bind(body.priority)
-      .bind(content.is_some()).bind(content.flatten())
-      .bind(metadata.is_some()).bind(metadata.flatten()).bind(id)
-      .execute(&state.db).await?;
+           metadata_languages = CASE WHEN ? THEN ? ELSE metadata_languages END WHERE id = ?
+           RETURNING source_key",
+    )
+    .bind(body.enabled)
+    .bind(body.priority)
+    .bind(content.is_some())
+    .bind(content.flatten())
+    .bind(metadata.is_some())
+    .bind(metadata.flatten())
+    .bind(id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let (source_key,) = updated.ok_or(AppError::NotFound)?;
+    if let Some(source_key) = source_key.filter(|_| invalidate) {
+        sqlx::query("DELETE FROM source_match_cache WHERE source = ?")
+            .bind(&source_key)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("DELETE FROM metadata_search_cache WHERE source IN (?, ?) AND results = '[]'")
+            .bind(format!("source:{source_key}"))
+            .bind(format!("catalog:source:{source_key}"))
+            .execute(&mut *tx)
+            .await?;
+    }
+    tx.commit().await?;
 
     Ok(StatusCode::NO_CONTENT)
 }

@@ -8,6 +8,10 @@ services:
       CLOAKBROWSER_LICENSE_KEY: !reset null
   arrgh:
     image: arrgh-local/arrgh:discover
+    # Keep a saved relative download path inside the persistent data volume.
+    working_dir: /data
+    environment:
+      DatabasePath: /data/arrgh.db
     volumes: !override
       - arrgh_data:/data
   plugin-host:
